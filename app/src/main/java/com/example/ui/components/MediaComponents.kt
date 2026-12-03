@@ -30,8 +30,11 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MotionPhotosOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
@@ -40,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -87,7 +91,8 @@ fun MediaThumbnailTile(
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    displayUriOverride: String? = null
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
@@ -101,6 +106,8 @@ fun MediaThumbnailTile(
         label = "tile_border"
     )
 
+    val effectiveUri = displayUriOverride ?: item.uriString
+
     Box(
         modifier = modifier
             .aspectRatio(1f)
@@ -112,9 +119,9 @@ fun MediaThumbnailTile(
             )
             .testTag("media_tile_${item.id}")
     ) {
-        val request = remember(item.uriString, item.isVideo) {
+        val request = remember(effectiveUri, item.isVideo) {
             ImageRequest.Builder(context)
-                .data(item.uriString)
+                .data(effectiveUri)
                 .apply {
                     if (item.isVideo) videoFrameMillis(800)
                 }
@@ -137,8 +144,7 @@ fun MediaThumbnailTile(
                 )
         )
 
-        // Subtle bottom scrim for badges
-        if (item.isVideo || item.isFavorite || item.mediaFormat != MediaFormat.JPEG) {
+        if (item.isVideo || item.isFavorite || item.mediaFormat != MediaFormat.JPEG || item.isMotionPhoto) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -152,9 +158,23 @@ fun MediaThumbnailTile(
             )
         }
 
-        // Top-left format pill for special formats (GIF, RAW, HEIC, SVG, MKV, etc.)
         val format = item.mediaFormat
-        if (format != MediaFormat.JPEG && format != MediaFormat.PNG && !item.isVideo) {
+        if (item.isMotionPhoto) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MotionPhotosOn,
+                    contentDescription = "Motion Photo",
+                    tint = Color.White,
+                    modifier = Modifier.padding(3.dp).size(14.dp)
+                )
+            }
+        } else if (format != MediaFormat.JPEG && format != MediaFormat.PNG && !item.isVideo) {
             Surface(
                 color = Color.Black.copy(alpha = 0.62f),
                 shape = RoundedCornerShape(6.dp),
@@ -171,7 +191,6 @@ fun MediaThumbnailTile(
             }
         }
 
-        // Top-right cloud sync badge or selection check
         if (isSelectionMode) {
             Box(
                 modifier = Modifier
@@ -204,7 +223,6 @@ fun MediaThumbnailTile(
             )
         }
 
-        // Bottom-left Favorite heart
         if (item.isFavorite) {
             Icon(
                 imageVector = Icons.Filled.Favorite,
@@ -217,7 +235,6 @@ fun MediaThumbnailTile(
             )
         }
 
-        // Bottom-right video duration pill
         if (item.isVideo) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -281,7 +298,7 @@ fun AddMediaBottomSheet(
             ImportOptionCard(
                 icon = Icons.Filled.AddPhotoAlternate,
                 title = "Pilih Foto & Video",
-                subtitle = "JPEG, PNG, HEIC, WebP, GIF, MP4 via Android Photo Picker",
+                subtitle = "JPEG, PNG, HEIC, WebP, GIF, Motion Photo, MP4",
                 testTag = "import_photo_picker_btn",
                 onClick = {
                     onDismiss()
@@ -292,7 +309,7 @@ fun AddMediaBottomSheet(
             ImportOptionCard(
                 icon = Icons.Filled.FolderOpen,
                 title = "Impor Format Lain & Drive",
-                subtitle = "RAW/DNG, SVG, MKV, MOV, WebM dari penyimpanan atau Google Drive",
+                subtitle = "RAW/DNG, SVG, MKV, MOV, WebM dari penyimpanan atau Drive",
                 testTag = "import_documents_btn",
                 onClick = {
                     onDismiss()
@@ -406,7 +423,7 @@ fun EmptyGalleryStateCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Tambahkan foto, video 4K, GIF animasi, SVG, HEIC, atau file RAW/DNG untuk merasakan pengalaman galeri bergaya Samsung One UI.",
+                text = "Tambahkan foto, video 4K, GIF animasi, SVG, HEIC, Motion Photo, atau file RAW/DNG bergaya Samsung One UI.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -500,52 +517,73 @@ fun CreateAlbumDialog(
 fun AssignAlbumDialog(
     albums: List<AlbumEntity>,
     onDismiss: () -> Unit,
-    onSelectAlbum: (String?) -> Unit,
+    onSelectAlbum: (albumId: String?, copyInsteadOfMove: Boolean) -> Unit,
     onCreateNewAlbum: () -> Unit
 ) {
+    var copyMode by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pindahkan ke Album", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(if (copyMode) "Salin ke Album" else "Pindahkan ke Album", style = MaterialTheme.typography.titleLarge) },
         text = {
-            if (albums.isEmpty()) {
-                Text(
-                    "Belum ada album kustom. Buat album baru terlebih dahulu.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectAlbum(null) }
-                        ) {
-                            Text(
-                                text = "Tanpa Album (Hanya Linimasa)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(14.dp)
-                            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !copyMode,
+                        onClick = { copyMode = false },
+                        label = { Text("Pindahkan") },
+                        leadingIcon = { Icon(Icons.Filled.DriveFileMove, null, Modifier.size(16.dp)) }
+                    )
+                    FilterChip(
+                        selected = copyMode,
+                        onClick = { copyMode = true },
+                        label = { Text("Salin File") },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null, Modifier.size(16.dp)) }
+                    )
+                }
+
+                if (albums.isEmpty()) {
+                    Text(
+                        "Belum ada album kustom. Buat album baru terlebih dahulu.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (!copyMode) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectAlbum(null, false) }
+                                ) {
+                                    Text(
+                                        text = "Tanpa Album (Hanya Linimasa)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                    items(albums, key = { it.id }) { album ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectAlbum(album.id) }
-                        ) {
-                            Text(
-                                text = album.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
+                        items(albums, key = { it.id }) { album ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectAlbum(album.id, copyMode) }
+                            ) {
+                                Text(
+                                    text = album.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
                         }
                     }
                 }

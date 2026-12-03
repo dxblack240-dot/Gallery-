@@ -5,8 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
 import com.example.data.model.MediaItemEntity
+import com.example.data.model.TimelineGroupingMode
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -16,22 +19,41 @@ object Formatters {
     private val fullDateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
     private val groupDateFormat = SimpleDateFormat("EEEE, dd MMM yyyy", Locale("id", "ID"))
     private val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale("id", "ID"))
+    private val yearOnlyFormat = SimpleDateFormat("yyyy", Locale("id", "ID"))
+    private val shortDateFormat = SimpleDateFormat("dd MMM yyyy", Locale("id", "ID"))
 
     fun formatDateTime(ms: Long): String = fullDateFormat.format(Date(ms))
 
-    fun formatTimelineHeader(ms: Long): String {
-        val nowCal = Calendar.getInstance()
-        val itemCal = Calendar.getInstance().apply { timeInMillis = ms }
+    fun formatTimelineHeader(
+        ms: Long,
+        mode: TimelineGroupingMode = TimelineGroupingMode.DAY
+    ): String {
+        return when (mode) {
+            TimelineGroupingMode.YEAR -> yearOnlyFormat.format(Date(ms))
+            TimelineGroupingMode.MONTH -> monthYearFormat.format(Date(ms))
+            TimelineGroupingMode.DAY -> {
+                val nowCal = Calendar.getInstance()
+                val itemCal = Calendar.getInstance().apply { timeInMillis = ms }
 
-        val sameYear = nowCal.get(Calendar.YEAR) == itemCal.get(Calendar.YEAR)
-        val todayDoy = nowCal.get(Calendar.DAY_OF_YEAR)
-        val itemDoy = itemCal.get(Calendar.DAY_OF_YEAR)
+                val sameYear = nowCal.get(Calendar.YEAR) == itemCal.get(Calendar.YEAR)
+                val todayDoy = nowCal.get(Calendar.DAY_OF_YEAR)
+                val itemDoy = itemCal.get(Calendar.DAY_OF_YEAR)
 
-        return when {
-            sameYear && todayDoy == itemDoy -> "Hari Ini"
-            sameYear && todayDoy - 1 == itemDoy -> "Kemarin"
-            sameYear -> groupDateFormat.format(Date(ms))
-            else -> monthYearFormat.format(Date(ms))
+                when {
+                    sameYear && todayDoy == itemDoy -> "Hari Ini"
+                    sameYear && todayDoy - 1 == itemDoy -> "Kemarin"
+                    sameYear -> groupDateFormat.format(Date(ms))
+                    else -> monthYearFormat.format(Date(ms))
+                }
+            }
+        }
+    }
+
+    fun formatFastScrollLabel(ms: Long, mode: TimelineGroupingMode): String {
+        return when (mode) {
+            TimelineGroupingMode.YEAR -> yearOnlyFormat.format(Date(ms))
+            TimelineGroupingMode.MONTH -> monthYearFormat.format(Date(ms))
+            TimelineGroupingMode.DAY -> shortDateFormat.format(Date(ms))
         }
     }
 
@@ -68,17 +90,19 @@ object Formatters {
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: fallback
     }
 
-    fun shareMediaItems(context: Context, items: List<MediaItemEntity>) {
+    fun shareMediaItems(
+        context: Context,
+        items: List<MediaItemEntity>,
+        stripLocation: Boolean = false
+    ) {
         if (items.isEmpty()) return
         val shareUris = items.mapNotNull { item ->
             val rawUri = Uri.parse(item.uriString)
-            if (rawUri.scheme == "file") {
-                val file = rawUri.path?.let(::File)
-                if (file != null && file.exists()) {
-                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                } else null
+            if (stripLocation && !item.isVideo) {
+                createLocationStrippedShareUri(context, rawUri, item.displayName)
+                    ?: toShareableUri(context, rawUri)
             } else {
-                rawUri
+                toShareableUri(context, rawUri)
             }
         }
         if (shareUris.isEmpty()) return
@@ -97,9 +121,56 @@ object Formatters {
             }
         }
 
-        val chooser = Intent.createChooser(intent, "Bagikan via")
+        val chooser = Intent.createChooser(
+            intent,
+            if (stripLocation) "Bagikan (Tanpa Data Lokasi)" else "Bagikan via"
+        )
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(chooser)
+    }
+
+    private fun toShareableUri(context: Context, rawUri: Uri): Uri? {
+        return if (rawUri.scheme == "file") {
+            val file = rawUri.path?.let(::File)
+            if (file != null && file.exists()) {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            } else null
+        } else {
+            rawUri
+        }
+    }
+
+    private fun createLocationStrippedShareUri(
+        context: Context,
+        sourceUri: Uri,
+        displayName: String
+    ): Uri? {
+        return runCatching {
+            val dir = File(context.cacheDir, "share_clean").apply { mkdirs() }
+            val safeName = "clean_${System.currentTimeMillis()}_${displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
+            val outFile = File(dir, safeName)
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            }
+            val exif = ExifInterface(outFile.absolutePath)
+            val gpsTags = listOf(
+                ExifInterface.TAG_GPS_LATITUDE,
+                ExifInterface.TAG_GPS_LATITUDE_REF,
+                ExifInterface.TAG_GPS_LONGITUDE,
+                ExifInterface.TAG_GPS_LONGITUDE_REF,
+                ExifInterface.TAG_GPS_ALTITUDE,
+                ExifInterface.TAG_GPS_ALTITUDE_REF,
+                ExifInterface.TAG_GPS_TIMESTAMP,
+                ExifInterface.TAG_GPS_DATESTAMP,
+                ExifInterface.TAG_GPS_PROCESSING_METHOD,
+                ExifInterface.TAG_GPS_AREA_INFORMATION
+            )
+            gpsTags.forEach { exif.setAttribute(it, null) }
+            exif.saveAttributes()
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        }.getOrNull()
     }
 
     fun createCameraCaptureUri(context: Context): Uri {

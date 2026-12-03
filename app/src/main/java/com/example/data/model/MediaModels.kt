@@ -57,5 +57,20 @@ enum class GalleryFilterChip(val label: String) {
     VIDEOS("Video"),
     ANIMATED("GIF & WebP"),
     PRO_FORMATS("RAW, HEIC, SVG"),
+    MOTION("Motion Photo"),
+    FACES("Wajah"),
     FAVORITES("Favorit")
+}
+
+enum class TimelineGroupingMode(val label: String) {
+    DAY("Hari"),
+    MONTH("Bulan"),
+    YEAR("Tahun")
+}
+
+enum class GallerySortOrder(val label: String) {
+    DATE_DESC("Terbaru"),
+    DATE_ASC("Terlama"),
+    NAME_ASC("Nama A-Z"),
+    SIZE_DESC("Terbesar")
 }

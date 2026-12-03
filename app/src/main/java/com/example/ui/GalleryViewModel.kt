@@ -1,24 +1,23 @@
 package com.example.ui
 
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.data.firebase.CloudAlbum
-import com.example.data.firebase.CloudMediaItem
-import com.example.data.firebase.FirestoreCloudSyncRepository
+import com.example.data.media.CollageLayoutMode
+import com.example.data.media.MediaAnalyzerEngine
 import com.example.data.media.PhotoEditParams
+import com.example.data.media.VideoEditConfig
 import com.example.data.model.AlbumEntity
 import com.example.data.model.GalleryFilterChip
+import com.example.data.model.GallerySortOrder
 import com.example.data.model.MediaItemEntity
 import com.example.data.model.SyncLogEntity
+import com.example.data.model.TimelineGroupingMode
 import com.example.data.prefs.GallerySettings
 import com.example.data.repo.GalleryRepository
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.util.Formatters
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -26,10 +25,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,7 +36,16 @@ data class AlbumSummary(
     val count: Int,
     val coverUri: String?,
     val isSmartVirtual: Boolean,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isHidden: Boolean = false
+)
+
+data class StoryCollection(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val coverUri: String?,
+    val items: List<MediaItemEntity>
 )
 
 sealed interface CloudSyncUiState {
@@ -49,21 +55,13 @@ sealed interface CloudSyncUiState {
     data class Error(val message: String) : CloudSyncUiState
 }
 
-sealed interface CloudItemsUiState {
-    data object Loading : CloudItemsUiState
-    data class Success(val items: List<CloudMediaItem>) : CloudItemsUiState
-    data class Error(val message: String) : CloudItemsUiState
-}
-
 data class TimelineSection(
     val header: String,
     val items: List<MediaItemEntity>
 )
 
 class GalleryViewModel(
-    private val repository: GalleryRepository,
-    private val cloudRepository: FirestoreCloudSyncRepository,
-    private val currentUserId: String
+    private val repository: GalleryRepository
 ) : ViewModel() {
 
     val activeMedia: StateFlow<List<MediaItemEntity>> = repository.activeMedia
@@ -84,31 +82,6 @@ class GalleryViewModel(
     val settings: StateFlow<GallerySettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GallerySettings())
 
-    // Two-tier Flow error unwrapping for real-time Firestore cloud media
-    val cloudMediaState: StateFlow<CloudItemsUiState> = cloudRepository.observeCloudMedia(currentUserId)
-        .map<List<CloudMediaItem>, CloudItemsUiState> { CloudItemsUiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing cloud media", rootError)
-            emit(CloudItemsUiState.Error(rootError.message ?: "Gagal memuat data cloud"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CloudItemsUiState.Loading)
-
-    val cloudAlbums: StateFlow<List<CloudAlbum>> = cloudRepository.observeCloudAlbums(currentUserId)
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            Log.w(TAG, "Error observing cloud albums", firestoreError ?: error)
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     private val _selectedFilter = MutableStateFlow(GalleryFilterChip.ALL)
     val selectedFilter: StateFlow<GalleryFilterChip> = _selectedFilter.asStateFlow()
 
@@ -124,43 +97,47 @@ class GalleryViewModel(
     private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
 
+    private val _decryptedVaultUriMap = MutableStateFlow<Map<String, String>>(emptyMap())
+    val decryptedVaultUriMap: StateFlow<Map<String, String>> = _decryptedVaultUriMap.asStateFlow()
+
     private val _isSavingEdit = MutableStateFlow(false)
     val isSavingEdit: StateFlow<Boolean> = _isSavingEdit.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val _videoExportProgress = MutableStateFlow<Float?>(null)
+    val videoExportProgress: StateFlow<Float?> = _videoExportProgress.asStateFlow()
+
+    private val _aiScanProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val aiScanProgress: StateFlow<Pair<Int, Int>?> = _aiScanProgress.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    val filteredTimelineSections: StateFlow<List<TimelineSection>> = combine(
+    val visibleActiveMedia: StateFlow<List<MediaItemEntity>> = combine(
         activeMedia,
-        selectedFilter,
-        searchQuery
-    ) { items, filter, query ->
-        val filtered = items.filter { item ->
-            val matchesFilter = when (filter) {
-                GalleryFilterChip.ALL -> true
-                GalleryFilterChip.PHOTOS -> !item.isVideo
-                GalleryFilterChip.VIDEOS -> item.isVideo
-                GalleryFilterChip.ANIMATED -> item.mediaFormat.isAnimated
-                GalleryFilterChip.PRO_FORMATS -> item.mediaFormat.isProFormat
-                GalleryFilterChip.FAVORITES -> item.isFavorite
-            }
-            val q = query.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
-                item.displayName.lowercase().contains(q) ||
-                item.mediaFormat.badgeLabel.lowercase().contains(q) ||
-                (item.cameraModel?.lowercase()?.contains(q) == true) ||
-                (item.tagsCsv.lowercase().contains(q))
-            matchesFilter && matchesQuery
-        }
+        userAlbums,
+        settings
+    ) { media, albums, prefs ->
+        val hiddenIds = albums.filter { it.isHidden }.map { it.id }.toSet()
+        val unhidden = if (prefs.showHiddenAlbums) media else media.filter { it.albumId !in hiddenIds }
+        sortMediaList(unhidden, prefs.sortOrder)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        filtered.groupBy { Formatters.formatTimelineHeader(it.dateTakenMs) }
+    val filteredTimelineSections: StateFlow<List<TimelineSection>> = combine(
+        visibleActiveMedia,
+        selectedFilter,
+        searchQuery,
+        settings
+    ) { items, filter, query, prefs ->
+        val filtered = filterAndSearchMedia(items, filter, query)
+        filtered.groupBy { Formatters.formatTimelineHeader(it.dateTakenMs, prefs.groupingMode) }
             .map { (header, groupItems) -> TimelineSection(header = header, items = groupItems) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val albumSummaries: StateFlow<List<AlbumSummary>> = combine(
         userAlbums,
-        activeMedia
-    ) { albums, media ->
+        activeMedia,
+        settings
+    ) { albums, media, prefs ->
         val smart = listOf(
             AlbumSummary(
                 id = VIRTUAL_ALL,
@@ -201,18 +178,37 @@ class GalleryViewModel(
             )
         )
 
-        val custom = albums.map { album ->
-            val albumItems = media.filter { it.albumId == album.id }
-            AlbumSummary(
-                id = album.id,
-                name = album.name,
-                count = albumItems.size,
-                coverUri = album.coverUriString ?: albumItems.firstOrNull()?.uriString,
-                isSmartVirtual = false,
-                isPinned = album.isPinned
-            )
-        }
+        val visibleCustomAlbums = if (prefs.showHiddenAlbums) albums else albums.filter { !it.isHidden }
+        val custom = visibleCustomAlbums
+            .sortedWith(compareByDescending<AlbumEntity> { it.isPinned }.thenByDescending { it.createdAtMs })
+            .map { album ->
+                val albumItems = media.filter { it.albumId == album.id }
+                AlbumSummary(
+                    id = album.id,
+                    name = album.name,
+                    count = albumItems.size,
+                    coverUri = album.coverUriString ?: albumItems.firstOrNull()?.uriString,
+                    isSmartVirtual = false,
+                    isPinned = album.isPinned,
+                    isHidden = album.isHidden
+                )
+            }
         smart + custom
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val storyCollections: StateFlow<List<StoryCollection>> = combine(
+        visibleActiveMedia,
+        userAlbums
+    ) { media, _ ->
+        buildStories(media)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val duplicateGroups: StateFlow<List<List<MediaItemEntity>>> = combine(activeMedia) { (media) ->
+        MediaAnalyzerEngine.findDuplicateGroups(media)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val blurryPhotos: StateFlow<List<MediaItemEntity>> = combine(activeMedia) { (media) ->
+        MediaAnalyzerEngine.findBlurryPhotos(media)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -235,6 +231,11 @@ class GalleryViewModel(
         _selectedIds.value = if (id in current) current - id else current + id
     }
 
+    fun setSelection(id: String, selected: Boolean) {
+        val current = _selectedIds.value
+        _selectedIds.value = if (selected) current + id else current - id
+    }
+
     fun clearSelection() {
         _selectedIds.value = emptySet()
     }
@@ -252,8 +253,10 @@ class GalleryViewModel(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             repository.importMediaUris(uris, takePersistablePermission, copyToAppStorage, albumId)
-                .onSuccess { count ->
-                    _messages.tryEmit("$count media berhasil ditambahkan ke galeri")
+                .onSuccess { imported ->
+                    _messages.tryEmit("${imported.size} media berhasil ditambahkan ke galeri")
+                    // Background ML Kit indexing (faces, objects, OCR) for newly imported items
+                    repository.analyzeItems(imported)
                 }
                 .onFailure { err ->
                     _messages.tryEmit(err.localizedMessage ?: "Gagal mengimpor media")
@@ -261,9 +264,31 @@ class GalleryViewModel(
         }
     }
 
-    fun toggleFavorite(ids: List<String>, favorite: Boolean) {
+    fun scanAllLibraryWithAi() {
+        if (_aiScanProgress.value != null) return
         viewModelScope.launch {
-            repository.toggleFavorite(ids, favorite)
+            val target = activeMedia.value.filter { !it.isVideo }
+            if (target.isEmpty()) {
+                _messages.tryEmit("Tidak ada foto untuk dipindai.")
+                return@launch
+            }
+            _aiScanProgress.value = 0 to target.size
+            val done = repository.analyzeItems(target) { cur, total ->
+                _aiScanProgress.value = cur to total
+            }
+            _aiScanProgress.value = null
+            _messages.tryEmit("Pemindaian AI selesai untuk $done foto (Wajah, Objek & OCR)")
+        }
+    }
+
+    fun toggleFavorite(ids: List<String>, favorite: Boolean) {
+        viewModelScope.launch { repository.toggleFavorite(ids, favorite) }
+    }
+
+    fun updateTags(mediaId: String, tagsCsv: String) {
+        viewModelScope.launch {
+            repository.updateTags(mediaId, tagsCsv)
+            _messages.tryEmit("Tag media diperbarui")
         }
     }
 
@@ -302,26 +327,38 @@ class GalleryViewModel(
     fun moveItemsToVault(ids: List<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            repository.setLocked(ids, locked = true)
+            val targetItems = activeMedia.value.filter { it.id in ids }
+            val count = repository.lockItemsEncrypted(targetItems)
             clearSelection()
-            _messages.tryEmit("${ids.size} item dikunci ke Brankas Pribadi")
+            _messages.tryEmit("$count item dienkripsi (AES-256) ke Brankas Pribadi")
         }
     }
 
     fun unlockItemsFromVault(ids: List<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            repository.setLocked(ids, locked = false)
-            _messages.tryEmit("${ids.size} item dikeluarkan dari Brankas")
+            val targetItems = lockedMedia.value.filter { it.id in ids }
+            val count = repository.unlockItemsDecrypted(targetItems)
+            _messages.tryEmit("$count item didekripsi & dikeluarkan dari Brankas")
         }
     }
 
-    fun assignAlbum(ids: List<String>, albumId: String?) {
+    fun moveMediaToAlbum(ids: List<String>, albumId: String?) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             repository.assignAlbum(ids, albumId)
             clearSelection()
-            _messages.tryEmit("Item diperbarui ke album")
+            _messages.tryEmit("Item dipindahkan ke album")
+        }
+    }
+
+    fun copyMediaToAlbum(ids: List<String>, albumId: String?) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val targets = activeMedia.value.filter { it.id in ids }
+            val count = repository.copyMediaToAlbum(targets, albumId)
+            clearSelection()
+            _messages.tryEmit("$count item disalin ke album")
         }
     }
 
@@ -337,6 +374,27 @@ class GalleryViewModel(
         viewModelScope.launch {
             repository.renameAlbum(albumId, newName)
             _messages.tryEmit("Nama album diperbarui")
+        }
+    }
+
+    fun setAlbumPinned(albumId: String, pinned: Boolean) {
+        viewModelScope.launch {
+            repository.setAlbumPinned(albumId, pinned)
+            _messages.tryEmit(if (pinned) "Album disematkan" else "Sematkan album dilepas")
+        }
+    }
+
+    fun setAlbumHidden(albumId: String, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setAlbumHidden(albumId, hidden)
+            _messages.tryEmit(if (hidden) "Album disembunyikan" else "Album ditampilkan kembali")
+        }
+    }
+
+    fun mergeAlbums(sourceAlbumId: String, targetAlbumId: String, deleteSource: Boolean) {
+        viewModelScope.launch {
+            repository.mergeAlbums(sourceAlbumId, targetAlbumId, deleteSource)
+            _messages.tryEmit("Album berhasil digabungkan")
         }
     }
 
@@ -367,57 +425,90 @@ class GalleryViewModel(
         }
     }
 
-    // Real-time Firebase Firestore Cloud Sync
-    fun syncToFirebaseCloud() {
+    fun revertToOriginal(item: MediaItemEntity) {
         viewModelScope.launch {
-            val items = activeMedia.value
-            val albums = userAlbums.value
-            if (items.isEmpty() && albums.isEmpty()) {
-                _cloudSyncState.value = CloudSyncUiState.Error("Tambahkan media terlebih dahulu sebelum sinkronisasi.")
-                return@launch
-            }
-            val existingCloud = (cloudMediaState.value as? CloudItemsUiState.Success)?.items ?: emptyList()
-            _cloudSyncState.value = CloudSyncUiState.Running(0, items.size.coerceAtLeast(1), "Menghubungkan Firebase Firestore...")
+            repository.revertItemToOriginal(item)
+                .onSuccess { _messages.tryEmit("Foto dikembalikan ke versi asli") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Gagal mengembalikan ke asli") }
+        }
+    }
 
-            cloudRepository.syncMediaAndAlbumsToCloud(
-                userId = currentUserId,
-                localItems = items,
-                localAlbums = albums,
-                existingCloudMedia = existingCloud,
-                onProgress = { cur, total, label ->
-                    _cloudSyncState.value = CloudSyncUiState.Running(cur, total, label)
+    fun captureVideoFrame(videoItem: MediaItemEntity, positionMs: Long) {
+        viewModelScope.launch {
+            repository.captureVideoFrame(videoItem, positionMs)
+                .onSuccess { frameItem ->
+                    _messages.tryEmit("Frame disimpan sebagai foto: ${frameItem.displayName}")
                 }
-            ).onSuccess { result ->
-                repository.markItemsCloudSynced(result.syncedIds)
-                repository.recordCloudSyncLog(
-                    archiveName = "Firebase Firestore Cloud",
-                    direction = "BACKUP",
-                    itemCount = result.syncedIds.size,
-                    deduplicatedCount = result.deduplicatedCount,
-                    totalBytes = items.sumOf { it.sizeBytes },
-                    encrypted = true,
-                    summaryNote = "Firebase Sync • ${result.uploadedCount} baru, ${result.deduplicatedCount} deduplikasi"
-                )
-                _cloudSyncState.value = CloudSyncUiState.Success(
-                    "Sinkronisasi Firebase selesai: ${result.uploadedCount} media diunggah, ${result.deduplicatedCount} duplikat dilewati."
-                )
+                .onFailure { err ->
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal mengambil frame video")
+                }
+        }
+    }
+
+    fun exportEditedVideo(
+        primaryItem: MediaItemEntity,
+        config: VideoEditConfig,
+        onSaved: (MediaItemEntity) -> Unit
+    ) {
+        viewModelScope.launch {
+            _videoExportProgress.value = 0f
+            repository.exportEditedVideo(primaryItem, config) { progress ->
+                _videoExportProgress.value = progress
+            }.onSuccess { savedItem ->
+                _videoExportProgress.value = null
+                _messages.tryEmit("Video hasil edit disimpan: ${savedItem.displayName}")
+                onSaved(savedItem)
             }.onFailure { err ->
-                _cloudSyncState.value = CloudSyncUiState.Error(
-                    err.localizedMessage ?: "Gagal menyinkronkan ke Firebase Cloud"
-                )
+                _videoExportProgress.value = null
+                _messages.tryEmit(err.localizedMessage ?: "Gagal memproses video")
             }
         }
     }
 
-    fun deleteCloudItem(mediaId: String) {
+    fun createCollageOrStitch(
+        items: List<MediaItemEntity>,
+        layoutMode: CollageLayoutMode,
+        spacingPx: Int,
+        cornerRadiusPx: Float,
+        bgColorArgb: Int,
+        onSaved: (MediaItemEntity) -> Unit
+    ) {
         viewModelScope.launch {
-            cloudRepository.deleteCloudMedia(currentUserId, mediaId)
-                .onSuccess { _messages.tryEmit("Item dihapus dari Firebase Cloud") }
-                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Gagal menghapus item cloud") }
+            _isSavingEdit.value = true
+            repository.createCollageOrStitch(items, layoutMode, spacingPx, cornerRadiusPx, bgColorArgb)
+                .onSuccess { saved ->
+                    _isSavingEdit.value = false
+                    _messages.tryEmit("Berhasil disimpan: ${saved.displayName}")
+                    onSaved(saved)
+                }
+                .onFailure { err ->
+                    _isSavingEdit.value = false
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal membuat kolase")
+                }
         }
     }
 
-    // Encrypted .ogcloud Archive Backup & Restore (SAF / Google Drive)
+    fun createAnimatedGif(
+        items: List<MediaItemEntity>,
+        frameDelayMs: Int,
+        onSaved: (MediaItemEntity) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSavingEdit.value = true
+            repository.createAnimatedGif(items, frameDelayMs)
+                .onSuccess { saved ->
+                    _isSavingEdit.value = false
+                    _messages.tryEmit("GIF animasi berhasil dibuat: ${saved.displayName}")
+                    onSaved(saved)
+                }
+                .onFailure { err ->
+                    _isSavingEdit.value = false
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal membuat GIF animasi")
+                }
+        }
+    }
+
+    // Encrypted .ogcloud Archive Backup & Restore
     fun exportEncryptedCloudBackup(targetUri: Uri, archiveName: String, passphrase: String) {
         viewModelScope.launch {
             val items = activeMedia.value
@@ -474,11 +565,11 @@ class GalleryViewModel(
         _cloudSyncState.value = CloudSyncUiState.Idle
     }
 
-    // Vault PIN
+    // Vault PIN + Biometric + Decrypted Cache
     fun setVaultPin(pin: String, onComplete: () -> Unit) {
         viewModelScope.launch {
             repository.setVaultPin(pin)
-            _vaultUnlocked.value = true
+            unlockVaultAndPrepareDecrypted()
             _messages.tryEmit("PIN Brankas berhasil diatur")
             onComplete()
         }
@@ -487,64 +578,180 @@ class GalleryViewModel(
     fun verifyVaultPin(pin: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             val ok = repository.verifyVaultPin(pin)
-            _vaultUnlocked.value = ok
+            if (ok) unlockVaultAndPrepareDecrypted()
             onResult(ok)
         }
     }
 
+    fun unlockVaultViaBiometric() {
+        viewModelScope.launch {
+            unlockVaultAndPrepareDecrypted()
+        }
+    }
+
+    private suspend fun unlockVaultAndPrepareDecrypted() {
+        _vaultUnlocked.value = true
+        _decryptedVaultUriMap.value = repository.resolveDecryptedVaultMap(lockedMedia.value)
+    }
+
     fun lockVault() {
         _vaultUnlocked.value = false
+        _decryptedVaultUriMap.value = emptyMap()
+        repository.clearVaultTempCache()
     }
 
     // Settings
-    fun setThemeMode(mode: AppThemeMode) {
-        viewModelScope.launch { repository.setThemeMode(mode) }
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { repository.setDynamicColor(enabled) }
-    }
-
-    fun setGridColumns(columns: Int) {
-        viewModelScope.launch { repository.setGridColumns(columns) }
-    }
-
-    fun setCloudCompressWebP(enabled: Boolean) {
-        viewModelScope.launch { repository.setCloudCompressWebP(enabled) }
-    }
-
-    fun setAutoPurgeTrash(enabled: Boolean) {
-        viewModelScope.launch { repository.setAutoPurgeTrash(enabled) }
-    }
+    fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { repository.setThemeMode(mode) }
+    fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }
+    fun setGridColumns(columns: Int) = viewModelScope.launch { repository.setGridColumns(columns) }
+    fun setGroupingMode(mode: TimelineGroupingMode) = viewModelScope.launch { repository.setGroupingMode(mode) }
+    fun setSortOrder(order: GallerySortOrder) = viewModelScope.launch { repository.setSortOrder(order) }
+    fun setBiometricVaultEnabled(enabled: Boolean) = viewModelScope.launch { repository.setBiometricVaultEnabled(enabled) }
+    fun setStripLocationOnShare(enabled: Boolean) = viewModelScope.launch { repository.setStripLocationOnShare(enabled) }
+    fun setShowHiddenAlbums(enabled: Boolean) = viewModelScope.launch { repository.setShowHiddenAlbums(enabled) }
+    fun setCloudCompressWebP(enabled: Boolean) = viewModelScope.launch { repository.setCloudCompressWebP(enabled) }
+    fun setAutoPurgeTrash(enabled: Boolean) = viewModelScope.launch { repository.setAutoPurgeTrash(enabled) }
 
     fun itemsForAlbum(albumId: String, allItems: List<MediaItemEntity>): List<MediaItemEntity> {
-        return when (albumId) {
-            VIRTUAL_ALL -> allItems
-            VIRTUAL_VIDEOS -> allItems.filter { it.isVideo }
-            VIRTUAL_FAVORITES -> allItems.filter { it.isFavorite }
-            VIRTUAL_ANIMATED -> allItems.filter { it.mediaFormat.isAnimated }
-            VIRTUAL_PRO -> allItems.filter { it.mediaFormat.isProFormat }
+        return when {
+            albumId == VIRTUAL_ALL -> allItems
+            albumId == VIRTUAL_VIDEOS -> allItems.filter { it.isVideo }
+            albumId == VIRTUAL_FAVORITES -> allItems.filter { it.isFavorite }
+            albumId == VIRTUAL_ANIMATED -> allItems.filter { it.mediaFormat.isAnimated }
+            albumId == VIRTUAL_PRO -> allItems.filter { it.mediaFormat.isProFormat }
+            albumId.startsWith(STORY_PREFIX) -> {
+                val stories = storyCollections.value
+                stories.firstOrNull { it.id == albumId }?.items ?: emptyList()
+            }
             else -> allItems.filter { it.albumId == albumId }
         }
     }
 
+    fun filterAndSearchMedia(
+        items: List<MediaItemEntity>,
+        filter: GalleryFilterChip,
+        query: String
+    ): List<MediaItemEntity> {
+        val q = query.trim().lowercase()
+        return items.filter { item ->
+            val matchesFilter = when (filter) {
+                GalleryFilterChip.ALL -> true
+                GalleryFilterChip.PHOTOS -> !item.isVideo
+                GalleryFilterChip.VIDEOS -> item.isVideo
+                GalleryFilterChip.ANIMATED -> item.mediaFormat.isAnimated
+                GalleryFilterChip.PRO_FORMATS -> item.mediaFormat.isProFormat
+                GalleryFilterChip.MOTION -> item.isMotionPhoto
+                GalleryFilterChip.FACES -> item.faceCount > 0
+                GalleryFilterChip.FAVORITES -> item.isFavorite
+            }
+            if (!matchesFilter) return@filter false
+            if (q.isEmpty()) return@filter true
+
+            val dateStr = Formatters.formatDateTime(item.dateTakenMs).lowercase()
+            val headerStr = Formatters.formatTimelineHeader(item.dateTakenMs, TimelineGroupingMode.DAY).lowercase()
+            item.displayName.lowercase().contains(q) ||
+                item.mediaFormat.badgeLabel.lowercase().contains(q) ||
+                item.cameraModel?.lowercase()?.contains(q) == true ||
+                item.locationLabel?.lowercase()?.contains(q) == true ||
+                item.tagsCsv.lowercase().contains(q) ||
+                item.detectedLabelsCsv.lowercase().contains(q) ||
+                item.detectedText.lowercase().contains(q) ||
+                dateStr.contains(q) ||
+                headerStr.contains(q) ||
+                (q in listOf("wajah", "orang", "selfie", "face") && item.faceCount > 0) ||
+                (q in listOf("motion", "gerak") && item.isMotionPhoto)
+        }
+    }
+
+    private fun sortMediaList(items: List<MediaItemEntity>, order: GallerySortOrder): List<MediaItemEntity> {
+        return when (order) {
+            GallerySortOrder.DATE_DESC -> items.sortedByDescending { it.dateTakenMs }
+            GallerySortOrder.DATE_ASC -> items.sortedBy { it.dateTakenMs }
+            GallerySortOrder.NAME_ASC -> items.sortedBy { it.displayName.lowercase() }
+            GallerySortOrder.SIZE_DESC -> items.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    private fun buildStories(items: List<MediaItemEntity>): List<StoryCollection> {
+        if (items.isEmpty()) return emptyList()
+        val stories = mutableListOf<StoryCollection>()
+
+        val favs = items.filter { it.isFavorite }
+        if (favs.isNotEmpty()) {
+            stories += StoryCollection(
+                id = "${STORY_PREFIX}favorites",
+                title = "Momen Favorit Anda",
+                subtitle = "${favs.size} kenangan pilihan terbaik",
+                coverUri = favs.first().uriString,
+                items = favs
+            )
+        }
+
+        val withFaces = items.filter { it.faceCount > 0 }
+        if (withFaces.isNotEmpty()) {
+            stories += StoryCollection(
+                id = "${STORY_PREFIX}people",
+                title = "Potret & Wajah",
+                subtitle = "${withFaces.size} foto dengan deteksi wajah AI",
+                coverUri = withFaces.first().uriString,
+                items = withFaces
+            )
+        }
+
+        val withLocation = items.filter { it.latitude != null && it.longitude != null }
+        if (withLocation.isNotEmpty()) {
+            stories += StoryCollection(
+                id = "${STORY_PREFIX}trips",
+                title = "Jejak Perjalanan GPS",
+                subtitle = "${withLocation.size} momen terekam di peta",
+                coverUri = withLocation.first().uriString,
+                items = withLocation
+            )
+        }
+
+        val videos = items.filter { it.isVideo }
+        if (videos.isNotEmpty()) {
+            stories += StoryCollection(
+                id = "${STORY_PREFIX}videos",
+                title = "Kilas Video",
+                subtitle = "${videos.size} klip video siap diputar",
+                coverUri = videos.first().uriString,
+                items = videos
+            )
+        }
+
+        // Chronological Month Stories
+        items.groupBy { Formatters.formatTimelineHeader(it.dateTakenMs, TimelineGroupingMode.MONTH) }
+            .entries
+            .take(4)
+            .forEach { (monthTitle, monthItems) ->
+                if (monthItems.size >= 2) {
+                    stories += StoryCollection(
+                        id = "${STORY_PREFIX}month_${monthTitle.hashCode()}",
+                        title = "Cerita $monthTitle",
+                        subtitle = "${monthItems.size} foto & video bulan ini",
+                        coverUri = monthItems.first().uriString,
+                        items = monthItems
+                    )
+                }
+            }
+
+        return stories
+    }
+
     companion object {
-        private const val TAG = "GalleryVM"
         const val VIRTUAL_ALL = "__virtual_all__"
         const val VIRTUAL_VIDEOS = "__virtual_videos__"
         const val VIRTUAL_FAVORITES = "__virtual_favorites__"
         const val VIRTUAL_ANIMATED = "__virtual_animated__"
         const val VIRTUAL_PRO = "__virtual_pro__"
+        const val STORY_PREFIX = "__story_"
 
-        fun factory(
-            repository: GalleryRepository,
-            cloudRepository: FirestoreCloudSyncRepository,
-            currentUserId: String
-        ): ViewModelProvider.Factory =
+        fun factory(repository: GalleryRepository): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return GalleryViewModel(repository, cloudRepository, currentUserId) as T
+                    return GalleryViewModel(repository) as T
                 }
             }
     }

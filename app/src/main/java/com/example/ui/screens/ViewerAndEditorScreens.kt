@@ -16,10 +16,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,52 +28,48 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MotionPhotosOn
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,7 +77,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,8 +87,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -109,27 +102,30 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.data.media.CropAspectRatio
 import com.example.data.media.GalleryImageLoader
-import com.example.data.media.PhotoEditParams
-import com.example.data.media.PhotoEditorEngine
-import com.example.data.media.PhotoFilterPreset
+import com.example.data.media.MediaInspector
 import com.example.data.model.CloudSyncState
 import com.example.data.model.MediaFormat
 import com.example.data.model.MediaItemEntity
 import com.example.ui.util.Formatters
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MediaViewerScreen(
     items: List<MediaItemEntity>,
     initialMediaId: String,
     isVaultScope: Boolean,
+    startSlideshow: Boolean = false,
+    decryptedUriMap: Map<String, String> = emptyMap(),
     onBack: () -> Unit,
     onToggleFavorite: (MediaItemEntity) -> Unit,
-    onEdit: (MediaItemEntity) -> Unit,
-    onShare: (MediaItemEntity) -> Unit,
+    onEditPhoto: (MediaItemEntity) -> Unit,
+    onEditVideo: (MediaItemEntity) -> Unit,
+    onCaptureVideoFrame: (MediaItemEntity, Long) -> Unit,
+    onRevertToOriginal: (MediaItemEntity) -> Unit,
+    onUpdateTags: (MediaItemEntity, String) -> Unit,
+    onShare: (MediaItemEntity, stripLocationOverride: Boolean?) -> Unit,
     onMoveToAlbum: (MediaItemEntity) -> Unit,
     onToggleVaultLock: (MediaItemEntity) -> Unit,
     onDelete: (MediaItemEntity) -> Unit
@@ -144,10 +140,23 @@ fun MediaViewerScreen(
     }
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
     val currentItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+    val currentEffectiveUri = decryptedUriMap[currentItem.id] ?: currentItem.uriString
 
-    var showChrome by remember { mutableStateOf(true) }
+    var showChrome by remember { mutableStateOf(!startSlideshow) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var isSlideshowPlaying by remember { mutableStateOf(startSlideshow) }
+    var playMotionPhoto by remember(currentItem.id) { mutableStateOf(false) }
+    var showTagsDialog by remember { mutableStateOf(false) }
+    var tagsInput by remember(currentItem.id) { mutableStateOf(currentItem.tagsCsv) }
+
+    LaunchedEffect(isSlideshowPlaying, pagerState.currentPage, items.size) {
+        if (isSlideshowPlaying && items.size > 1) {
+            delay(3000L)
+            val nextPage = (pagerState.currentPage + 1) % items.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -159,18 +168,80 @@ fun MediaViewerScreen(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = items[page]
+            val effectiveUri = decryptedUriMap[item.id] ?: item.uriString
+            val isCurrent = page == pagerState.currentPage
+
             if (item.isVideo) {
                 VideoViewerPage(
-                    item = item,
-                    isActivePage = page == pagerState.currentPage,
+                    uriString = effectiveUri,
+                    durationMs = item.durationMs,
+                    isActivePage = isCurrent,
                     showControls = showChrome,
-                    onToggleControls = { showChrome = !showChrome }
+                    onToggleControls = { showChrome = !showChrome },
+                    onCaptureFrame = { posMs -> onCaptureVideoFrame(item, posMs) }
+                )
+            } else if (item.isMotionPhoto && playMotionPhoto && isCurrent) {
+                MotionPhotoPlaybackPage(
+                    item = item,
+                    fallbackUri = effectiveUri,
+                    onTap = { playMotionPhoto = false }
                 )
             } else {
                 ZoomableImagePage(
-                    item = item,
+                    uriString = effectiveUri,
+                    displayName = item.displayName,
                     onTap = { showChrome = !showChrome }
                 )
+            }
+        }
+
+        // Motion Photo live toggle pill
+        if (currentItem.isMotionPhoto && showChrome) {
+            Surface(
+                onClick = { playMotionPhoto = !playMotionPhoto },
+                shape = CircleShape,
+                color = if (playMotionPhoto) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.68f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, end = 16.dp)
+                    .testTag("motion_photo_toggle")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.MotionPhotosOn, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (playMotionPhoto) "Hentikan Motion" else "Putar Motion",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        // Slideshow active indicator pill
+        if (isSlideshowPlaying) {
+            Surface(
+                onClick = { isSlideshowPlaying = false },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 62.dp)
+                    .testTag("slideshow_stop_pill")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Pause, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Slideshow aktif • Ketuk untuk jeda", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
             }
         }
 
@@ -215,6 +286,17 @@ fun MediaViewerScreen(
                     )
                 }
 
+                IconButton(
+                    onClick = { isSlideshowPlaying = !isSlideshowPlaying },
+                    modifier = Modifier.testTag("viewer_slideshow_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isSlideshowPlaying) Icons.Filled.Pause else Icons.Filled.Slideshow,
+                        contentDescription = "Slideshow",
+                        tint = if (isSlideshowPlaying) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
+
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = Color.White.copy(alpha = 0.16f)
@@ -253,9 +335,38 @@ fun MediaViewerScreen(
                                 showInfoSheet = true
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("Kelola Tag Media") },
+                            leadingIcon = { Icon(Icons.Filled.Label, null) },
+                            onClick = {
+                                showMoreMenu = false
+                                tagsInput = currentItem.tagsCsv
+                                showTagsDialog = true
+                            }
+                        )
+                        if (!currentItem.isVideo) {
+                            DropdownMenuItem(
+                                text = { Text("Bagikan Tanpa Lokasi GPS") },
+                                leadingIcon = { Icon(Icons.Filled.LocationOff, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onShare(currentItem, true)
+                                }
+                            )
+                        }
+                        if (currentItem.originalSourceUri != null) {
+                            DropdownMenuItem(
+                                text = { Text("Kembalikan ke Asli") },
+                                leadingIcon = { Icon(Icons.Filled.Restore, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onRevertToOriginal(currentItem)
+                                }
+                            )
+                        }
                         if (!isVaultScope) {
                             DropdownMenuItem(
-                                text = { Text("Pindah ke Album") },
+                                text = { Text("Salin / Pindah ke Album") },
                                 leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
                                 onClick = {
                                     showMoreMenu = false
@@ -264,7 +375,7 @@ fun MediaViewerScreen(
                             )
                         }
                         DropdownMenuItem(
-                            text = { Text(if (isVaultScope) "Keluarkan dari Brankas" else "Kunci ke Brankas") },
+                            text = { Text(if (isVaultScope) "Keluarkan dari Brankas" else "Kunci ke Brankas (AES-256)") },
                             leadingIcon = {
                                 Icon(if (isVaultScope) Icons.Filled.LockOpen else Icons.Filled.Lock, null)
                             },
@@ -306,14 +417,16 @@ fun MediaViewerScreen(
                     onClick = { onToggleFavorite(currentItem) }
                 )
 
-                val canEdit = !currentItem.isVideo && currentItem.mediaFormat != MediaFormat.SVG
-                if (canEdit) {
+                val canEditPhoto = !currentItem.isVideo && currentItem.mediaFormat != MediaFormat.SVG
+                if (canEditPhoto || currentItem.isVideo) {
                     ViewerActionButton(
                         icon = Icons.Filled.Edit,
-                        label = "Edit",
+                        label = if (currentItem.isVideo) "Edit Video" else "Edit",
                         tint = Color.White,
                         testTag = "viewer_edit_btn",
-                        onClick = { onEdit(currentItem) }
+                        onClick = {
+                            if (currentItem.isVideo) onEditVideo(currentItem) else onEditPhoto(currentItem)
+                        }
                     )
                 }
 
@@ -322,7 +435,7 @@ fun MediaViewerScreen(
                     label = "Bagikan",
                     tint = Color.White,
                     testTag = "viewer_share_btn",
-                    onClick = { onShare(currentItem) }
+                    onClick = { onShare(currentItem, null) }
                 )
 
                 ViewerActionButton(
@@ -354,18 +467,15 @@ fun MediaViewerScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 22.dp, vertical = 8.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Detail & EXIF Media", style = MaterialTheme.typography.titleLarge)
+                Text("Detail, AI & EXIF Media", style = MaterialTheme.typography.titleLarge)
                 InfoRow("Nama Berkas", currentItem.displayName)
                 InfoRow("Format / MIME", "${currentItem.mediaFormat.badgeLabel} (${currentItem.mimeType})")
                 InfoRow("Ukuran", Formatters.formatFileSize(currentItem.sizeBytes))
                 if (currentItem.width > 0 && currentItem.height > 0) {
                     val mp = (currentItem.width * currentItem.height) / 1_000_000.0
-                    InfoRow(
-                        "Resolusi",
-                        "${currentItem.width} x ${currentItem.height} (${String.format("%.1f MP", mp)})"
-                    )
+                    InfoRow("Resolusi", "${currentItem.width} x ${currentItem.height} (${String.format("%.1f MP", mp)})")
                 }
                 if (currentItem.isVideo && currentItem.durationMs > 0) {
                     InfoRow("Durasi", Formatters.formatDuration(currentItem.durationMs))
@@ -374,11 +484,100 @@ fun MediaViewerScreen(
                 currentItem.cameraModel?.let { InfoRow("Kamera", it) }
                 currentItem.exposureInfo?.let { InfoRow("Eksposur", it) }
                 currentItem.locationLabel?.let { InfoRow("Lokasi GPS", it) }
+                if (currentItem.isMotionPhoto) {
+                    InfoRow("Motion Photo", "Aktif (MP4 tertanam)")
+                }
+                if (currentItem.faceCount > 0) {
+                    InfoRow("Deteksi Wajah AI", "${currentItem.faceCount} wajah")
+                }
+                if (currentItem.detectedLabelsCsv.isNotBlank()) {
+                    InfoRow("Objek AI", currentItem.detectedLabelsCsv)
+                }
+                if (currentItem.detectedText.isNotBlank()) {
+                    InfoRow("Teks OCR", currentItem.detectedText.take(120))
+                }
+                if (!currentItem.isVideo) {
+                    val sharpnessLabel = if (currentItem.blurScore < 24f) "Agak Buram (${currentItem.blurScore.toInt()})" else "Tajam (${currentItem.blurScore.toInt()})"
+                    InfoRow("Ketajaman", sharpnessLabel)
+                }
                 InfoRow("Status Cloud", currentItem.syncState.label)
-                if (currentItem.sha256Hash.isNotBlank()) {
-                    InfoRow("Checksum SHA-256", currentItem.sha256Hash.take(24) + "...")
+                if (currentItem.tagList.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        currentItem.tagList.forEach { tag ->
+                            AssistChip(onClick = { showTagsDialog = true }, label = { Text("#$tag") })
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    if (showTagsDialog) {
+        AlertDialog(
+            onDismissRequest = { showTagsDialog = false },
+            title = { Text("Kelola Tag Media") },
+            text = {
+                OutlinedTextField(
+                    value = tagsInput,
+                    onValueChange = { tagsInput = it },
+                    label = { Text("Pisahkan dengan koma (misal: Liburan, Keluarga)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateTags(currentItem, tagsInput)
+                    showTagsDialog = false
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTagsDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MotionPhotoPlaybackPage(
+    item: MediaItemEntity,
+    fallbackUri: String,
+    onTap: () -> Unit
+) {
+    val context = LocalContext.current
+    var motionVideoUri by remember(item.id) { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(item.id) {
+        motionVideoUri = MediaInspector.extractMotionVideoTempUri(context, item)
+    }
+
+    if (motionVideoUri == null) {
+        ZoomableImagePage(uriString = fallbackUri, displayName = item.displayName, onTap = onTap)
+    } else {
+        val exoPlayer = remember(motionVideoUri) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(motionVideoUri!!))
+                prepare()
+                playWhenReady = true
+                repeatMode = Player.REPEAT_MODE_ONE
+            }
+        }
+        DisposableEffect(exoPlayer) {
+            onDispose { exoPlayer.release() }
+        }
+        Box(modifier = Modifier.fillMaxSize().clickable(onClick = onTap)) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        player = exoPlayer
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
@@ -428,18 +627,19 @@ private fun ViewerActionButton(
 
 @Composable
 private fun ZoomableImagePage(
-    item: MediaItemEntity,
+    uriString: String,
+    displayName: String,
     onTap: () -> Unit
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
-    var scale by remember(item.id) { mutableFloatStateOf(1f) }
-    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    var scale by remember(uriString) { mutableFloatStateOf(1f) }
+    var offset by remember(uriString) { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(item.id) {
+            .pointerInput(uriString) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
@@ -452,7 +652,7 @@ private fun ZoomableImagePage(
                     }
                 )
             }
-            .pointerInput(item.id) {
+            .pointerInput(uriString) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
@@ -474,11 +674,11 @@ private fun ZoomableImagePage(
     ) {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(item.uriString)
+                .data(uriString)
                 .crossfade(true)
                 .build(),
             imageLoader = imageLoader,
-            contentDescription = item.displayName,
+            contentDescription = displayName,
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
@@ -494,15 +694,17 @@ private fun ZoomableImagePage(
 
 @Composable
 private fun VideoViewerPage(
-    item: MediaItemEntity,
+    uriString: String,
+    durationMs: Long,
     isActivePage: Boolean,
     showControls: Boolean,
-    onToggleControls: () -> Unit
+    onToggleControls: () -> Unit,
+    onCaptureFrame: (Long) -> Unit
 ) {
     val context = LocalContext.current
-    val exoPlayer = remember(item.uriString) {
+    val exoPlayer = remember(uriString) {
         ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.parse(item.uriString)))
+            setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
             prepare()
             repeatMode = Player.REPEAT_MODE_ONE
         }
@@ -513,7 +715,7 @@ private fun VideoViewerPage(
     var isLooping by remember { mutableStateOf(true) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
-    var totalDurationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(1L)) }
+    var totalDurationMs by remember { mutableLongStateOf(durationMs.coerceAtLeast(1L)) }
 
     LaunchedEffect(isActivePage) {
         if (isActivePage) {
@@ -536,9 +738,7 @@ private fun VideoViewerPage(
     }
 
     DisposableEffect(exoPlayer) {
-        onDispose {
-            exoPlayer.release()
-        }
+        onDispose { exoPlayer.release() }
     }
 
     Box(
@@ -567,7 +767,6 @@ private fun VideoViewerPage(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Center Play / Pause button
                 Surface(
                     onClick = {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -589,7 +788,6 @@ private fun VideoViewerPage(
                     )
                 }
 
-                // Video Scrubber & Speed / Mute bar above bottom actions
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = Color.Black.copy(alpha = 0.65f),
@@ -623,6 +821,16 @@ private fun VideoViewerPage(
                                 color = Color.White
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onCaptureFrame(currentPosMs) },
+                                    modifier = Modifier.testTag("video_capture_frame_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhotoCamera,
+                                        contentDescription = "Ambil Frame",
+                                        tint = Color.White
+                                    )
+                                }
                                 TextButton(onClick = {
                                     playbackSpeed = when (playbackSpeed) {
                                         1f -> 1.5f
@@ -660,233 +868,5 @@ private fun VideoViewerPage(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PhotoEditorScreen(
-    item: MediaItemEntity,
-    isSaving: Boolean,
-    onCancel: () -> Unit,
-    onSaveCopy: (PhotoEditParams) -> Unit
-) {
-    val context = LocalContext.current
-    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
-
-    var params by remember { mutableStateOf(PhotoEditParams()) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Filter, 1: Adjust, 2: Transform
-    val colorMatrix = remember(params) {
-        ColorMatrix(PhotoEditorEngine.buildCombinedColorMatrix(params).array)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0C0D12))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Editor Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            TextButton(onClick = onCancel, enabled = !isSaving) {
-                Text("Batal", color = Color.White)
-            }
-            IconButton(
-                onClick = { params = PhotoEditParams() },
-                enabled = !isSaving
-            ) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = Color.White)
-            }
-            Button(
-                onClick = { onSaveCopy(params) },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.testTag("editor_save_btn")
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Simpan Salinan")
-                }
-            }
-        }
-
-        // Live Preview Area
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val cropRatio = params.cropRatio.ratio
-            Box(
-                modifier = Modifier
-                    .then(if (cropRatio != null) Modifier.aspectRatio(cropRatio) else Modifier.fillMaxSize())
-                    .clip(RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(item.uriString)
-                        .build(),
-                    imageLoader = imageLoader,
-                    contentDescription = "Pratinjau Edit",
-                    contentScale = if (cropRatio != null) ContentScale.Crop else ContentScale.Fit,
-                    colorFilter = ColorFilter.colorMatrix(colorMatrix),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            rotationZ = params.rotationDegrees.toFloat()
-                            scaleX = if (params.flipHorizontal) -1f else 1f
-                        }
-                )
-            }
-        }
-
-        // Tool Controls Surface
-        Surface(
-            color = Color(0xFF171820),
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(bottom = 12.dp)) {
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = Color.Transparent,
-                    contentColor = Color.White
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("Filter") },
-                        icon = { Icon(Icons.Filled.PhotoFilter, null, modifier = Modifier.size(18.dp)) }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("Sesuaikan") },
-                        icon = { Icon(Icons.Filled.Tune, null, modifier = Modifier.size(18.dp)) }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = { Text("Potong") },
-                        icon = { Icon(Icons.Filled.AspectRatio, null, modifier = Modifier.size(18.dp)) }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when (selectedTab) {
-                    0 -> {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 10.dp)
-                        ) {
-                            items(PhotoFilterPreset.entries) { preset ->
-                                FilterChip(
-                                    selected = params.filterPreset == preset,
-                                    onClick = { params = params.copy(filterPreset = preset) },
-                                    label = { Text(preset.label) }
-                                )
-                            }
-                        }
-                    }
-                    1 -> {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            EditorSlider("Kecerahan", params.brightness, -0.45f..0.45f) {
-                                params = params.copy(brightness = it)
-                            }
-                            EditorSlider("Kontras", params.contrast, 0.6f..1.6f) {
-                                params = params.copy(contrast = it)
-                            }
-                            EditorSlider("Saturasi", params.saturation, 0f..1.8f) {
-                                params = params.copy(saturation = it)
-                            }
-                            EditorSlider("Kehangatan", params.warmth, -0.35f..0.35f) {
-                                params = params.copy(warmth = it)
-                            }
-                        }
-                    }
-                    2 -> {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        params = params.copy(rotationDegrees = (params.rotationDegrees + 90) % 360)
-                                    },
-                                    label = { Text("Putar 90°") },
-                                    leadingIcon = { Icon(Icons.Filled.RotateRight, null, Modifier.size(18.dp)) }
-                                )
-                                FilterChip(
-                                    selected = params.flipHorizontal,
-                                    onClick = {
-                                        params = params.copy(flipHorizontal = !params.flipHorizontal)
-                                    },
-                                    label = { Text("Balik H") },
-                                    leadingIcon = { Icon(Icons.Filled.Flip, null, Modifier.size(18.dp)) }
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CropAspectRatio.entries.forEach { ratio ->
-                                    FilterChip(
-                                        selected = params.cropRatio == ratio,
-                                        onClick = { params = params.copy(cropRatio = ratio) },
-                                        label = { Text(ratio.label) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.width(86.dp)
-        )
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier.weight(1f)
-        )
     }
 }

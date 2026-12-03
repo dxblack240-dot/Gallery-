@@ -28,7 +28,17 @@ data class MediaItemEntity(
     val cameraModel: String? = null,
     val exposureInfo: String? = null,
     val locationLabel: String? = null,
-    val tagsCsv: String = ""
+    val tagsCsv: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val isMotionPhoto: Boolean = false,
+    val motionVideoOffsetBytes: Long = 0L,
+    val detectedLabelsCsv: String = "",
+    val detectedText: String = "",
+    val faceCount: Int = 0,
+    val blurScore: Float = 100f,
+    val originalSourceUri: String? = null,
+    val encryptedFilePath: String? = null
 ) {
     val mediaFormat: MediaFormat
         get() = MediaFormat.entries.firstOrNull { it.name == formatName }
@@ -37,6 +47,9 @@ data class MediaItemEntity(
     val syncState: CloudSyncState
         get() = CloudSyncState.entries.firstOrNull { it.name == cloudSyncState }
             ?: CloudSyncState.LOCAL_ONLY
+
+    val tagList: List<String>
+        get() = tagsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }
 
 @Entity(tableName = "albums")
@@ -45,7 +58,8 @@ data class AlbumEntity(
     val name: String,
     val createdAtMs: Long,
     val coverUriString: String? = null,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isHidden: Boolean = false
 )
 
 @Entity(tableName = "sync_logs")

@@ -51,8 +51,20 @@ interface GalleryDao {
     @Query("UPDATE media_items SET isLocked = :locked WHERE id IN (:ids)")
     suspend fun setLocked(ids: List<String>, locked: Boolean)
 
+    @Query("UPDATE media_items SET isLocked = :locked, uriString = :uriString, encryptedFilePath = :encryptedFilePath WHERE id = :id")
+    suspend fun updateVaultEncryptionState(id: String, locked: Boolean, uriString: String, encryptedFilePath: String?)
+
+    @Query("UPDATE media_items SET tagsCsv = :tagsCsv WHERE id = :id")
+    suspend fun updateTags(id: String, tagsCsv: String)
+
+    @Query("UPDATE media_items SET detectedLabelsCsv = :labelsCsv, detectedText = :text, faceCount = :faceCount, blurScore = :blurScore WHERE id = :id")
+    suspend fun updateAnalysisMetadata(id: String, labelsCsv: String, text: String, faceCount: Int, blurScore: Float)
+
     @Query("UPDATE media_items SET albumId = :albumId WHERE id IN (:ids)")
     suspend fun assignAlbum(ids: List<String>, albumId: String?)
+
+    @Query("UPDATE media_items SET albumId = :targetAlbumId WHERE albumId = :sourceAlbumId")
+    suspend fun mergeAlbums(sourceAlbumId: String, targetAlbumId: String)
 
     @Query("UPDATE media_items SET cloudSyncState = :syncState, lastSyncedAtMs = :syncedAtMs WHERE id IN (:ids)")
     suspend fun updateCloudSyncState(ids: List<String>, syncState: String, syncedAtMs: Long)
@@ -75,6 +87,12 @@ interface GalleryDao {
 
     @Query("UPDATE albums SET name = :newName WHERE id = :albumId")
     suspend fun renameAlbum(albumId: String, newName: String)
+
+    @Query("UPDATE albums SET isPinned = :pinned WHERE id = :albumId")
+    suspend fun setAlbumPinned(albumId: String, pinned: Boolean)
+
+    @Query("UPDATE albums SET isHidden = :hidden WHERE id = :albumId")
+    suspend fun setAlbumHidden(albumId: String, hidden: Boolean)
 
     @Query("UPDATE media_items SET albumId = NULL WHERE albumId = :albumId")
     suspend fun clearAlbumFromMedia(albumId: String)

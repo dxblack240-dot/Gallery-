@@ -11,10 +11,30 @@ sealed interface GalleryRoute {
     data class AlbumDetail(val albumId: String, val albumName: String) : GalleryRoute
 
     @Serializable
-    data class Viewer(val mediaId: String, val scopeAlbumId: String? = null, val isVaultScope: Boolean = false) : GalleryRoute
+    data class Viewer(
+        val mediaId: String,
+        val scopeAlbumId: String? = null,
+        val isVaultScope: Boolean = false,
+        val startSlideshow: Boolean = false
+    ) : GalleryRoute
 
     @Serializable
     data class Editor(val mediaId: String) : GalleryRoute
+
+    @Serializable
+    data class VideoEditor(val mediaId: String) : GalleryRoute
+
+    @Serializable
+    data class CollageGif(val initialIdsCsv: String = "", val startWithGif: Boolean = false) : GalleryRoute
+
+    @Serializable
+    data object SmartSearch : GalleryRoute
+
+    @Serializable
+    data object PhotoMap : GalleryRoute
+
+    @Serializable
+    data object Cleaner : GalleryRoute
 
     @Serializable
     data object Trash : GalleryRoute

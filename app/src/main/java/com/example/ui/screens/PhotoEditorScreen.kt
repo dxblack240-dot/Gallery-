@@ -1,0 +1,1010 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BlurCircular
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.media.BackgroundReplaceMode
+import com.example.data.media.CropAspectRatio
+import com.example.data.media.DrawStroke
+import com.example.data.media.GalleryImageLoader
+import com.example.data.media.MotionBlurMode
+import com.example.data.media.PhotoEditParams
+import com.example.data.media.PhotoEditorEngine
+import com.example.data.media.PhotoFilterPreset
+import com.example.data.media.StickerOverlayItem
+import com.example.data.media.SubjectMaskExtractor
+import com.example.data.media.SubjectMaskResult
+import com.example.data.media.TextOverlayItem
+import com.example.data.model.MediaItemEntity
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private val EDITOR_COLORS = listOf(
+    Color.White,
+    Color(0xFF0A0C12),
+    Color(0xFF0381FE),
+    Color(0xFFFF4D67),
+    Color(0xFFFFD166),
+    Color(0xFF06D6A0),
+    Color(0xFFB388FF)
+)
+
+private val BUILTIN_EMOJIS = listOf(
+    "😍", "🔥", "✨", "❤️", "🎉", "😎", "🌟", "📸", "🏆", "🎵", "🌴", "🐾"
+)
+
+@Composable
+fun PhotoEditorScreen(
+    item: MediaItemEntity,
+    isSaving: Boolean,
+    onCancel: () -> Unit,
+    onSaveCopy: (PhotoEditParams) -> Unit
+) {
+    val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+
+    var params by remember { mutableStateOf(PhotoEditParams()) }
+    // 0: Filter, 1: Adjust, 2: Crop & Straighten, 3: Coret & Mosaik, 4: Teks & Stiker, 5: Motion, 6: Latar
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    var previewBaseBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var subjectMask by remember { mutableStateOf<SubjectMaskResult?>(null) }
+    var customBgBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var renderedPreviewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    var isExtractingMask by remember { mutableStateOf(false) }
+    var isRenderingEffects by remember { mutableStateOf(false) }
+
+    // Brush state
+    var brushIsMosaic by remember { mutableStateOf(false) }
+    var brushColor by remember { mutableStateOf(Color(0xFF0381FE)) }
+    var brushWidthNorm by remember { mutableFloatStateOf(0.02f) }
+    val activeStrokePoints = remember { mutableStateListOf<Pair<Float, Float>>() }
+
+    // Text dialog state
+    var showAddTextDialog by remember { mutableStateOf(false) }
+    var newTextDraft by remember { mutableStateOf("") }
+    var newTextColor by remember { mutableStateOf(Color.White) }
+
+    val colorMatrix = remember(params) {
+        ColorMatrix(PhotoEditorEngine.buildCombinedColorMatrix(params).array)
+    }
+
+    val bgPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            params = params.copy(
+                backgroundMode = BackgroundReplaceMode.CUSTOM_PHOTO,
+                customBackgroundUri = uri.toString()
+            )
+        }
+    }
+
+    val customStickerPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val newSticker = StickerOverlayItem(
+                customImageUri = uri.toString(),
+                xNorm = 0.5f,
+                yNorm = 0.5f,
+                scale = 1f
+            )
+            params = params.copy(stickerOverlays = params.stickerOverlays + newSticker)
+        }
+    }
+
+    LaunchedEffect(
+        item.uriString,
+        params.hasPixelPipelineEffects,
+        params.rotationDegrees,
+        params.straightenDegrees,
+        params.flipHorizontal,
+        params.cropRatio
+    ) {
+        if (!params.hasPixelPipelineEffects) {
+            previewBaseBitmap = null
+            subjectMask = null
+            renderedPreviewImage = null
+            return@LaunchedEffect
+        }
+        val base = PhotoEditorEngine.loadPreviewSourceBitmap(
+            context = context,
+            sourceUri = Uri.parse(item.uriString),
+            rotationDegrees = params.rotationDegrees,
+            straightenDegrees = params.straightenDegrees,
+            flipHorizontal = params.flipHorizontal,
+            cropRatio = params.cropRatio
+        )
+        previewBaseBitmap = base
+        subjectMask = null
+    }
+
+    LaunchedEffect(previewBaseBitmap, params.requiresMask) {
+        val base = previewBaseBitmap
+        if (base == null || !params.requiresMask || subjectMask != null) return@LaunchedEffect
+
+        isExtractingMask = true
+        subjectMask = SubjectMaskExtractor.extractMask(base)
+        isExtractingMask = false
+    }
+
+    LaunchedEffect(params.customBackgroundUri) {
+        customBgBitmap = PhotoEditorEngine.loadCustomBackgroundBitmap(
+            context = context,
+            uriString = params.customBackgroundUri
+        )
+    }
+
+    LaunchedEffect(
+        previewBaseBitmap,
+        subjectMask,
+        customBgBitmap,
+        params.brightness,
+        params.contrast,
+        params.saturation,
+        params.warmth,
+        params.highlights,
+        params.filterPreset,
+        params.motionBlurMode,
+        params.motionBlurIntensity,
+        params.motionBlurAngle,
+        params.backgroundMode,
+        params.subjectThreshold,
+        params.edgeFeather
+    ) {
+        val base = previewBaseBitmap
+        if (base == null || !params.hasPixelPipelineEffects) {
+            renderedPreviewImage = null
+            return@LaunchedEffect
+        }
+        if (params.requiresMask && subjectMask == null) return@LaunchedEffect
+
+        isRenderingEffects = true
+        delay(45L)
+        val rendered = PhotoEditorEngine.renderEffectPreview(
+            baseBitmap = base,
+            params = params,
+            maskResult = subjectMask,
+            customBackgroundBitmap = customBgBitmap
+        )
+        renderedPreviewImage = rendered.asImageBitmap()
+        isRenderingEffects = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0C0D12))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Editor Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = onCancel, enabled = !isSaving) {
+                Text("Batal", color = Color.White)
+            }
+            IconButton(
+                onClick = { params = PhotoEditParams() },
+                enabled = !isSaving
+            ) {
+                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = Color.White)
+            }
+            Button(
+                onClick = { onSaveCopy(params) },
+                enabled = !isSaving,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.testTag("editor_save_btn")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Simpan Salinan")
+                }
+            }
+        }
+
+        // Live Interactive Preview Area
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val cropRatio = params.cropRatio.ratio
+            BoxWithConstraints(
+                modifier = Modifier
+                    .then(if (cropRatio != null) Modifier.aspectRatio(cropRatio) else Modifier.fillMaxSize())
+                    .clip(RoundedCornerShape(12.dp))
+                    .pointerInput(selectedTab, brushIsMosaic, brushColor, brushWidthNorm) {
+                        if (selectedTab == 3) {
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    activeStrokePoints.clear()
+                                    val nx = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val ny = (startOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    activeStrokePoints.add(nx to ny)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    activeStrokePoints.add(nx to ny)
+                                },
+                                onDragEnd = {
+                                    if (activeStrokePoints.isNotEmpty()) {
+                                        val committed = DrawStroke(
+                                            points = activeStrokePoints.toList(),
+                                            colorArgb = brushColor.toArgb(),
+                                            strokeWidthNorm = brushWidthNorm,
+                                            isMosaic = brushIsMosaic
+                                        )
+                                        params = params.copy(drawStrokes = params.drawStrokes + committed)
+                                        activeStrokePoints.clear()
+                                    }
+                                },
+                                onDragCancel = { activeStrokePoints.clear() }
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                val effectBitmap = renderedPreviewImage
+
+                if (params.hasPixelPipelineEffects && effectBitmap != null) {
+                    Image(
+                        bitmap = effectBitmap,
+                        contentDescription = "Pratinjau Efek Edit",
+                        contentScale = if (cropRatio != null) ContentScale.Crop else ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    val straightenZoom = remember(params.straightenDegrees) {
+                        val deg = abs(params.straightenDegrees)
+                        if (deg < 0.2f) 1f else {
+                            val rad = deg * (PI / 180.0)
+                            (cos(rad) + sin(rad) * 1.4f).toFloat()
+                        }
+                    }
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(item.uriString)
+                            .build(),
+                        imageLoader = imageLoader,
+                        contentDescription = "Pratinjau Edit",
+                        contentScale = if (cropRatio != null) ContentScale.Crop else ContentScale.Fit,
+                        colorFilter = ColorFilter.colorMatrix(colorMatrix),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationZ = params.rotationDegrees.toFloat() + params.straightenDegrees
+                                scaleX = (if (params.flipHorizontal) -1f else 1f) * straightenZoom
+                                scaleY = straightenZoom
+                            }
+                    )
+                }
+
+                // Vignette + Draw & Mosaic Overlay Canvas
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (params.vignette > 0.02f) {
+                        val radius = kotlin.math.hypot(size.width * 0.5f, size.height * 0.5f).coerceAtLeast(1f)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.0f to Color.Transparent,
+                                0.45f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = (params.vignette * 0.85f).coerceIn(0f, 0.9f)),
+                                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                radius = radius
+                            )
+                        )
+                    }
+
+                    val minDim = minOf(size.width, size.height)
+                    val renderStroke: (List<Pair<Float, Float>>, Color, Float, Boolean) -> Unit =
+                        { pts, color, widthNorm, mosaic ->
+                            if (pts.isNotEmpty()) {
+                                val strokePx = (widthNorm * minDim).coerceAtLeast(4f)
+                                if (mosaic) {
+                                    // Visual mosaic grid preview tiles along brush path
+                                    pts.forEachIndexed { idx, (nx, ny) ->
+                                        if (idx % 2 == 0 || pts.size < 4) {
+                                            val cx = nx * size.width
+                                            val cy = ny * size.height
+                                            drawCircle(
+                                                color = Color.White.copy(alpha = 0.28f),
+                                                radius = strokePx * 0.8f,
+                                                center = Offset(cx, cy)
+                                            )
+                                            drawCircle(
+                                                color = Color(0xFF90A4AE).copy(alpha = 0.45f),
+                                                radius = strokePx * 0.45f,
+                                                center = Offset(cx - strokePx * 0.25f, cy - strokePx * 0.25f)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val path = Path().apply {
+                                        pts.forEachIndexed { i, (nx, ny) ->
+                                            val x = nx * size.width
+                                            val y = ny * size.height
+                                            if (i == 0) moveTo(x, y) else lineTo(x, y)
+                                        }
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = color,
+                                        style = Stroke(
+                                            width = strokePx,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                    params.drawStrokes.forEach { stroke ->
+                        renderStroke(stroke.points, Color(stroke.colorArgb), stroke.strokeWidthNorm, stroke.isMosaic)
+                    }
+                    if (activeStrokePoints.isNotEmpty()) {
+                        renderStroke(activeStrokePoints, brushColor, brushWidthNorm, brushIsMosaic)
+                    }
+                }
+
+                // Draggable Sticker Overlays (Emoji & Manual Custom Image Stickers)
+                val density = LocalDensity.current
+                params.stickerOverlays.forEach { sticker ->
+                    val sizePx = with(density) { (72.dp * sticker.scale).toPx() }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset(
+                                    x = (sticker.xNorm * canvasW - sizePx / 2f).roundToInt(),
+                                    y = (sticker.yNorm * canvasH - sizePx / 2f).roundToInt()
+                                )
+                            }
+                            .pointerInput(sticker.id) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val nextX = (sticker.xNorm + dragAmount.x / canvasW).coerceIn(0.05f, 0.95f)
+                                    val nextY = (sticker.yNorm + dragAmount.y / canvasH).coerceIn(0.05f, 0.95f)
+                                    params = params.copy(
+                                        stickerOverlays = params.stickerOverlays.map {
+                                            if (it.id == sticker.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                        }
+                                    )
+                                }
+                            }
+                    ) {
+                        if (!sticker.customImageUri.isNullOrBlank()) {
+                            AsyncImage(
+                                model = sticker.customImageUri,
+                                imageLoader = imageLoader,
+                                contentDescription = "Stiker Kustom",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size((72.dp * sticker.scale))
+                            )
+                        } else if (!sticker.emoji.isNullOrBlank()) {
+                            Text(
+                                text = sticker.emoji,
+                                fontSize = (46 * sticker.scale).sp
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                params = params.copy(
+                                    stickerOverlays = params.stickerOverlays.filterNot { it.id == sticker.id }
+                                )
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .align(Alignment.TopEnd)
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Hapus stiker",
+                                tint = Color.White,
+                                modifier = Modifier.padding(3.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Draggable Text Overlays
+                params.textOverlays.forEach { txt ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset(
+                                    x = (txt.xNorm * canvasW - 70).roundToInt(),
+                                    y = (txt.yNorm * canvasH - 28).roundToInt()
+                                )
+                            }
+                            .pointerInput(txt.id) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val nextX = (txt.xNorm + dragAmount.x / canvasW).coerceIn(0.08f, 0.92f)
+                                    val nextY = (txt.yNorm + dragAmount.y / canvasH).coerceIn(0.08f, 0.92f)
+                                    params = params.copy(
+                                        textOverlays = params.textOverlays.map {
+                                            if (it.id == txt.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                        }
+                                    )
+                                }
+                            }
+                            .background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = txt.text,
+                                color = Color(txt.colorArgb),
+                                fontSize = (22 * txt.scale).sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Hapus teks",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable {
+                                        params = params.copy(
+                                            textOverlays = params.textOverlays.filterNot { it.id == txt.id }
+                                        )
+                                    }
+                            )
+                        }
+                    }
+                }
+
+                if (isExtractingMask || isRenderingEffects) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isExtractingMask) "Mendeteksi subjek AI..." else "Menerapkan efek...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                } else if (params.requiresMask && subjectMask != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                    ) {
+                        Text(
+                            text = "Masker: ${subjectMask!!.sourceLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Controls Surface
+        Surface(
+            color = Color(0xFF171820),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                ScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    edgePadding = 8.dp
+                ) {
+                    EditorTabItem(0, selectedTab, "Filter", Icons.Filled.PhotoFilter, "editor_tab_filter") { selectedTab = 0 }
+                    EditorTabItem(1, selectedTab, "Sesuaikan", Icons.Filled.Tune, "editor_tab_adjust") { selectedTab = 1 }
+                    EditorTabItem(2, selectedTab, "Potong", Icons.Filled.AspectRatio, "editor_tab_crop") { selectedTab = 2 }
+                    EditorTabItem(3, selectedTab, "Coret", Icons.Filled.Brush, "editor_tab_draw") { selectedTab = 3 }
+                    EditorTabItem(4, selectedTab, "Stiker", Icons.Filled.EmojiEmotions, "editor_tab_sticker") { selectedTab = 4 }
+                    EditorTabItem(5, selectedTab, "Motion", Icons.Filled.BlurOn, "editor_tab_motion") { selectedTab = 5 }
+                    EditorTabItem(6, selectedTab, "Latar", Icons.Filled.Wallpaper, "editor_tab_background") { selectedTab = 6 }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                when (selectedTab) {
+                    0 -> {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        ) {
+                            items(PhotoFilterPreset.entries) { preset ->
+                                FilterChip(
+                                    selected = params.filterPreset == preset,
+                                    onClick = { params = params.copy(filterPreset = preset) },
+                                    label = { Text(preset.label) }
+                                )
+                            }
+                        }
+                    }
+                    1 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            EditorSlider("Kecerahan", params.brightness, -0.45f..0.45f) { params = params.copy(brightness = it) }
+                            EditorSlider("Kontras", params.contrast, 0.6f..1.6f) { params = params.copy(contrast = it) }
+                            EditorSlider("Saturasi", params.saturation, 0f..1.8f) { params = params.copy(saturation = it) }
+                            EditorSlider("Kehangatan", params.warmth, -0.35f..0.35f) { params = params.copy(warmth = it) }
+                            EditorSlider("Sorotan", params.highlights, -0.35f..0.35f) { params = params.copy(highlights = it) }
+                            EditorSlider("Vignette", params.vignette, 0f..0.75f) { params = params.copy(vignette = it) }
+                        }
+                    }
+                    2 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { params = params.copy(rotationDegrees = (params.rotationDegrees + 90) % 360) },
+                                    label = { Text("Putar 90°") },
+                                    leadingIcon = { Icon(Icons.Filled.RotateRight, null, Modifier.size(18.dp)) }
+                                )
+                                FilterChip(
+                                    selected = params.flipHorizontal,
+                                    onClick = { params = params.copy(flipHorizontal = !params.flipHorizontal) },
+                                    label = { Text("Balik H") },
+                                    leadingIcon = { Icon(Icons.Filled.Flip, null, Modifier.size(18.dp)) }
+                                )
+                            }
+                            EditorSlider(
+                                label = "Lurus ${params.straightenDegrees.roundToInt()}°",
+                                value = params.straightenDegrees,
+                                range = -45f..45f
+                            ) {
+                                params = params.copy(straightenDegrees = it)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CropAspectRatio.entries.forEach { ratio ->
+                                    FilterChip(
+                                        selected = params.cropRatio == ratio,
+                                        onClick = { params = params.copy(cropRatio = ratio) },
+                                        label = { Text(ratio.label) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = !brushIsMosaic,
+                                    onClick = { brushIsMosaic = false },
+                                    label = { Text("Kuas Coretan") },
+                                    leadingIcon = { Icon(Icons.Filled.Brush, null, Modifier.size(16.dp)) }
+                                )
+                                FilterChip(
+                                    selected = brushIsMosaic,
+                                    onClick = { brushIsMosaic = true },
+                                    label = { Text("Blur / Mosaik") },
+                                    leadingIcon = { Icon(Icons.Filled.BlurCircular, null, Modifier.size(16.dp)) }
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = {
+                                        if (params.drawStrokes.isNotEmpty()) {
+                                            params = params.copy(drawStrokes = params.drawStrokes.dropLast(1))
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Urungkan", tint = Color.White)
+                                }
+                                IconButton(
+                                    onClick = { params = params.copy(drawStrokes = emptyList()) }
+                                ) {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = "Bersihkan", tint = Color.White)
+                                }
+                            }
+                            if (!brushIsMosaic) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    EDITOR_COLORS.forEach { col ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(col)
+                                                .border(
+                                                    width = if (brushColor == col) 2.5.dp else 1.dp,
+                                                    color = if (brushColor == col) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable { brushColor = col }
+                                        )
+                                    }
+                                }
+                            }
+                            EditorSlider("Ukuran Kuas", brushWidthNorm, 0.008f..0.055f) {
+                                brushWidthNorm = it
+                            }
+                        }
+                    }
+                    4 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        newTextDraft = ""
+                                        showAddTextDialog = true
+                                    },
+                                    label = { Text("+ Teks") },
+                                    leadingIcon = { Icon(Icons.Filled.TextFields, null, Modifier.size(16.dp)) }
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        customStickerPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    label = { Text("+ Stiker Manual") },
+                                    leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, null, Modifier.size(16.dp)) },
+                                    modifier = Modifier.testTag("add_manual_sticker_btn")
+                                )
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(BUILTIN_EMOJIS) { emoji ->
+                                    Surface(
+                                        onClick = {
+                                            val next = StickerOverlayItem(emoji = emoji)
+                                            params = params.copy(stickerOverlays = params.stickerOverlays + next)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White.copy(alpha = 0.09f)
+                                    ) {
+                                        Text(
+                                            text = emoji,
+                                            fontSize = 24.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (params.stickerOverlays.isNotEmpty() || params.textOverlays.isNotEmpty()) {
+                                Text(
+                                    text = "Geser stiker atau teks pada foto untuk memindahkan posisi.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.65f)
+                                )
+                            }
+                        }
+                    }
+                    5 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(MotionBlurMode.entries) { mode ->
+                                    FilterChip(
+                                        selected = params.motionBlurMode == mode,
+                                        onClick = { params = params.copy(motionBlurMode = mode) },
+                                        label = { Text(mode.label) },
+                                        modifier = Modifier.testTag("motion_mode_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            if (params.motionBlurMode != MotionBlurMode.NONE) {
+                                EditorSlider("Intensitas", params.motionBlurIntensity, 0.05f..1f) {
+                                    params = params.copy(motionBlurIntensity = it)
+                                }
+                                if (params.motionBlurMode == MotionBlurMode.LINEAR ||
+                                    params.motionBlurMode == MotionBlurMode.SUBJECT_BG
+                                ) {
+                                    EditorSlider("Sudut ${params.motionBlurAngle.toInt()}°", params.motionBlurAngle, 0f..360f) {
+                                        params = params.copy(motionBlurAngle = it)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    6 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(BackgroundReplaceMode.entries) { bgMode ->
+                                    FilterChip(
+                                        selected = params.backgroundMode == bgMode,
+                                        onClick = {
+                                            if (bgMode == BackgroundReplaceMode.CUSTOM_PHOTO) {
+                                                bgPhotoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } else {
+                                                params = params.copy(backgroundMode = bgMode)
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            when {
+                                                bgMode.previewHex != null -> {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(bgMode.previewHex))
+                                                            .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                                    )
+                                                }
+                                                bgMode == BackgroundReplaceMode.CUSTOM_PHOTO -> {
+                                                    Icon(Icons.Filled.Image, null, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                        },
+                                        label = { Text(bgMode.label) },
+                                        modifier = Modifier.testTag("bg_mode_${bgMode.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            if (params.backgroundMode != BackgroundReplaceMode.ORIGINAL) {
+                                EditorSlider("Batas Subjek", params.subjectThreshold, 0.2f..0.85f) {
+                                    params = params.copy(subjectThreshold = it)
+                                }
+                                EditorSlider("Halus Tepian", params.edgeFeather, 0.05f..0.45f) {
+                                    params = params.copy(edgeFeather = it)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddTextDialog = false },
+            title = { Text("Tambah Teks ke Foto") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newTextDraft,
+                        onValueChange = { newTextDraft = it },
+                        label = { Text("Tulis teks...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EDITOR_COLORS.forEach { col ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(col)
+                                    .border(
+                                        width = if (newTextColor == col) 2.5.dp else 1.dp,
+                                        color = if (newTextColor == col) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { newTextColor = col }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newTextDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            params = params.copy(
+                                textOverlays = params.textOverlays + TextOverlayItem(
+                                    text = trimmed,
+                                    colorArgb = newTextColor.toArgb()
+                                )
+                            )
+                        }
+                        showAddTextDialog = false
+                    }
+                ) { Text("Tambahkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddTextDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditorTabItem(
+    index: Int,
+    selectedIndex: Int,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Tab(
+        selected = selectedIndex == index,
+        onClick = onClick,
+        text = { Text(label) },
+        icon = { Icon(icon, null, modifier = Modifier.size(18.dp)) },
+        modifier = Modifier.testTag(tag)
+    )
+}
+
+@Composable
+private fun EditorSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.width(92.dp)
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}

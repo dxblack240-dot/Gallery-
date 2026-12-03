@@ -2,7 +2,7 @@
     <string name="app_name">One Gallery</string>
     <string name="tab_pictures">Foto</string>
     <string name="tab_albums">Album</string>
-    <string name="tab_stories">Jelajah</string>
+    <string name="tab_stories">Cerita</string>
     <string name="tab_menu">Menu</string>
     <string name="action_add_media">Tambah Media</string>
     <string name="action_pick_gallery">Pilih Foto &amp; Video</string>

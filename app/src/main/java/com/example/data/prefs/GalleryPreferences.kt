@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.GallerySortOrder
+import com.example.data.model.TimelineGroupingMode
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -22,7 +24,12 @@ data class GallerySettings(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
     val gridColumns: Int = 4,
+    val groupingMode: TimelineGroupingMode = TimelineGroupingMode.DAY,
+    val sortOrder: GallerySortOrder = GallerySortOrder.DATE_DESC,
     val hasVaultPin: Boolean = false,
+    val biometricVaultEnabled: Boolean = false,
+    val stripLocationOnShare: Boolean = false,
+    val showHiddenAlbums: Boolean = false,
     val cloudCompressWebP: Boolean = true,
     val autoPurgeTrash: Boolean = true,
     val lastCloudBackupMs: Long? = null
@@ -33,8 +40,13 @@ class GalleryPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val GROUPING_MODE = stringPreferencesKey("grouping_mode")
+        val SORT_ORDER = stringPreferencesKey("sort_order")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val BIOMETRIC_VAULT = booleanPreferencesKey("biometric_vault")
+        val STRIP_LOCATION_SHARE = booleanPreferencesKey("strip_location_share")
+        val SHOW_HIDDEN_ALBUMS = booleanPreferencesKey("show_hidden_albums")
         val CLOUD_COMPRESS_WEBP = booleanPreferencesKey("cloud_compress_webp")
         val AUTO_PURGE_TRASH = booleanPreferencesKey("auto_purge_trash")
         val LAST_CLOUD_BACKUP_MS = longPreferencesKey("last_cloud_backup_ms")
@@ -45,11 +57,24 @@ class GalleryPreferences(private val context: Context) {
             it.name == prefs[Keys.THEME_MODE]
         } ?: AppThemeMode.SYSTEM
 
+        val groupingMode = TimelineGroupingMode.entries.firstOrNull {
+            it.name == prefs[Keys.GROUPING_MODE]
+        } ?: TimelineGroupingMode.DAY
+
+        val sortOrder = GallerySortOrder.entries.firstOrNull {
+            it.name == prefs[Keys.SORT_ORDER]
+        } ?: GallerySortOrder.DATE_DESC
+
         GallerySettings(
             themeMode = themeMode,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
-            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(3, 5),
+            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(2, 6),
+            groupingMode = groupingMode,
+            sortOrder = sortOrder,
             hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
+            biometricVaultEnabled = prefs[Keys.BIOMETRIC_VAULT] ?: false,
+            stripLocationOnShare = prefs[Keys.STRIP_LOCATION_SHARE] ?: false,
+            showHiddenAlbums = prefs[Keys.SHOW_HIDDEN_ALBUMS] ?: false,
             cloudCompressWebP = prefs[Keys.CLOUD_COMPRESS_WEBP] ?: true,
             autoPurgeTrash = prefs[Keys.AUTO_PURGE_TRASH] ?: true,
             lastCloudBackupMs = prefs[Keys.LAST_CLOUD_BACKUP_MS]
@@ -65,7 +90,27 @@ class GalleryPreferences(private val context: Context) {
     }
 
     suspend fun setGridColumns(columns: Int) {
-        context.galleryDataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(3, 5) }
+        context.galleryDataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 6) }
+    }
+
+    suspend fun setGroupingMode(mode: TimelineGroupingMode) {
+        context.galleryDataStore.edit { it[Keys.GROUPING_MODE] = mode.name }
+    }
+
+    suspend fun setSortOrder(order: GallerySortOrder) {
+        context.galleryDataStore.edit { it[Keys.SORT_ORDER] = order.name }
+    }
+
+    suspend fun setBiometricVaultEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.BIOMETRIC_VAULT] = enabled }
+    }
+
+    suspend fun setStripLocationOnShare(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.STRIP_LOCATION_SHARE] = enabled }
+    }
+
+    suspend fun setShowHiddenAlbums(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.SHOW_HIDDEN_ALBUMS] = enabled }
     }
 
     suspend fun setCloudCompressWebP(enabled: Boolean) {
