@@ -11,16 +11,23 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-           gradle-version: '9.3.1'
-      - name: Build APK
+          gradle-version: '9.3.1'
+      - name: Siapkan debug.keystore
         run: |
-          if [ -f gradlew ]; then
-            bash ./gradlew assembleDebug
-          else
-            gradle assembleDebug
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -keystore debug.keystore \
+                -storepass android -keypass android \
+                -alias androiddebugkey -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
+      - name: Build APK
+        run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: '**/build/outputs/apk/**/*.apk'
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
