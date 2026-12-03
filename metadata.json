@@ -1,0 +1,6 @@
+{
+  "name": "One Gallery",
+  "description": "Aplikasi galeri Android bergaya Samsung One UI dengan dukungan berbagai format media, editor foto non-destruktif, album, brankas, dan sinkronisasi cloud aman.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
