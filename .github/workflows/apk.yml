@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,3 +33,12 @@ jobs:
           name: apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Terbitkan ke Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk Galeri.apk
+          gh release create "v1.0.${{ github.run_number }}" Galeri.apk \
+            --target "${{ github.sha }}" \
+            --title "Galeri v1.0.${{ github.run_number }}" \
+            --notes "Build otomatis"
