@@ -82,7 +82,9 @@ import com.example.data.model.TimelineGroupingMode
 import com.example.data.prefs.GallerySettings
 import com.example.ui.CloudSyncUiState
 import com.example.ui.components.MediaThumbnailTile
+import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.CornerStyle
 import com.example.ui.util.BiometricAuthHelper
 import com.example.ui.util.Formatters
 
@@ -787,6 +789,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
+    onSelectAccentPreset: (AccentPreset) -> Unit,
+    onSelectCornerStyle: (CornerStyle) -> Unit,
     onSelectGridColumns: (Int) -> Unit,
     onSelectGroupingMode: (TimelineGroupingMode) -> Unit,
     onSelectSortOrder: (GallerySortOrder) -> Unit,
@@ -824,12 +828,12 @@ fun SettingsScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Tampilan Samsung One UI", style = MaterialTheme.typography.titleMedium)
+                        Text("Tampilan & Personalisasi", style = MaterialTheme.typography.titleMedium)
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                             val modes = listOf(
-                                AppThemeMode.SYSTEM to "Sistem",
+                                AppThemeMode.DARK to "Gelap",
                                 AppThemeMode.LIGHT to "Terang",
-                                AppThemeMode.DARK to "AMOLED"
+                                AppThemeMode.SYSTEM to "Sistem"
                             )
                             modes.forEachIndexed { idx, (mode, label) ->
                                 SegmentedButton(
@@ -838,6 +842,30 @@ fun SettingsScreen(
                                     shape = SegmentedButtonDefaults.itemShape(idx, modes.size)
                                 ) {
                                     Text(label)
+                                }
+                            }
+                        }
+
+                        Text("Warna Aksen", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AccentPreset.entries) { preset ->
+                                FilterChip(
+                                    selected = settings.accentPreset == preset,
+                                    onClick = { onSelectAccentPreset(preset) },
+                                    label = { Text(preset.label) }
+                                )
+                            }
+                        }
+
+                        Text("Bentuk Sudut", style = MaterialTheme.typography.labelMedium)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            CornerStyle.entries.forEachIndexed { idx, style ->
+                                SegmentedButton(
+                                    selected = settings.cornerStyle == style,
+                                    onClick = { onSelectCornerStyle(style) },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, CornerStyle.entries.size)
+                                ) {
+                                    Text(style.label)
                                 }
                             }
                         }

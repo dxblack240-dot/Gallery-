@@ -26,17 +26,30 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-enum class PhotoFilterPreset(val label: String) {
-    ORIGINAL("Asli"),
-    VIVID("Vivid"),
-    WARM("Hangat"),
-    COOL("Sejuk"),
-    MONO("Monokrom"),
-    CINEMATIC("Sinematik"),
-    VINTAGE("Vintage")
+enum class PhotoFilterPreset(val label: String, val swatchHex: Long) {
+    ORIGINAL("Asli", 0xFF9E9E9E),
+    VIVID("Vivid", 0xFFFF5252),
+    GOLDEN_HOUR("Emas Sampanye", 0xFFC8A97E),
+    WARM("Hangat", 0xFFFF9E40),
+    COOL("Sejuk", 0xFF4FC3F7),
+    CINEMATIC("Sinematik", 0xFF546E7A),
+    CYBER_TEAL("Teal Oranye", 0xFF00BFA5),
+    PASTEL("Pastel Lembut", 0xFFF48FB1),
+    MATTE("Matte Elegan", 0xFF8D6E63),
+    FADE_FILM("Film Pudar", 0xFFA1887F),
+    FRESH_GREEN("Alami Segar", 0xFF66BB6A),
+    DRAMATIC("Dramatis", 0xFF37474F),
+    HDR_CLEAR("HDR Jelas", 0xFFFFD54F),
+    VINTAGE("Vintage", 0xFFD4A373),
+    MONO("Monokrom", 0xFFBDBDBD),
+    NOIR("Noir Kontras", 0xFF212121)
 }
 
 enum class CropAspectRatio(val label: String, val ratio: Float?) {
@@ -91,14 +104,19 @@ data class StickerOverlayItem(
 )
 
 data class PhotoEditParams(
-    val brightness: Float = 0f,     // -0.5f .. +0.5f
-    val contrast: Float = 1f,       // 0.5f .. 1.8f
-    val saturation: Float = 1f,     // 0f .. 2f
-    val warmth: Float = 0f,         // -0.4f .. +0.4f
-    val highlights: Float = 0f,     // -0.35f .. +0.35f
-    val vignette: Float = 0f,       // 0f .. 0.75f
-    val rotationDegrees: Int = 0,   // 0, 90, 180, 270
-    val straightenDegrees: Float = 0f, // -45f .. +45f
+    val brightness: Float = 0f,           // -0.5f .. +0.5f
+    val contrast: Float = 1f,             // 0.5f .. 1.8f
+    val saturation: Float = 1f,           // 0f .. 2f
+    val warmth: Float = 0f,               // -0.4f .. +0.4f
+    val highlights: Float = 0f,           // -0.35f .. +0.35f
+    val vignette: Float = 0f,             // 0f .. 0.75f
+    val sharpness: Float = 0f,            // 0f .. 1f
+    val denoiseStrength: Float = 0f,      // 0f .. 1f (anti-noise / anti-bintik)
+    val highlightProtection: Float = 0f,  // 0f .. 1f (shoulder roll-off prevents overexposure)
+    val autoEnhanceApplied: Boolean = false,
+    val autoEnhanceSummary: String? = null,
+    val rotationDegrees: Int = 0,         // 0, 90, 180, 270
+    val straightenDegrees: Float = 0f,    // -45f .. +45f
     val flipHorizontal: Boolean = false,
     val filterPreset: PhotoFilterPreset = PhotoFilterPreset.ORIGINAL,
     val cropRatio: CropAspectRatio = CropAspectRatio.FREE,
@@ -119,12 +137,242 @@ data class PhotoEditParams(
 
     val hasPixelPipelineEffects: Boolean
         get() = motionBlurMode != MotionBlurMode.NONE ||
-            backgroundMode != BackgroundReplaceMode.ORIGINAL
+            backgroundMode != BackgroundReplaceMode.ORIGINAL ||
+            sharpness > 0.02f ||
+            denoiseStrength > 0.02f ||
+            highlightProtection > 0.02f
+}
+
+/**
+ * Pure Kotlin image analyzer + adaptive enhancement planner.
+ * Detects underexposure, highlight headroom, and blurriness to avoid overexposure or noise/speckles ("bintik").
+ */
+object PhotoAutoEnhancer {
+
+    data class ImageMetrics(
+        val meanLum: Float,
+        val p05Lum: Float,
+        val p50Lum: Float,
+        val p95Lum: Float,
+        val clippedHighlightRatio: Float,
+        val meanSaturation: Float,
+        val laplacianRms: Float
+    )
+
+    data class AutoEnhancePlan(
+        val brightness: Float,
+        val contrast: Float,
+        val saturation: Float,
+        val highlights: Float,
+        val sharpness: Float,
+        val denoiseStrength: Float,
+        val highlightProtection: Float,
+        val summary: String,
+        val metrics: ImageMetrics
+    )
+
+    fun analyzePixelsMetrics(pixels: IntArray, width: Int, height: Int): ImageMetrics {
+        if (pixels.isEmpty() || width < 4 || height < 4) {
+            return ImageMetrics(128f, 32f, 128f, 220f, 0f, 0.35f, 35f)
+        }
+
+        val hist = IntArray(256)
+        val lumaGrid = FloatArray(width * height)
+        var lumSum = 0.0
+        var satSum = 0.0
+        var clippedCount = 0
+
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val lum = (0.299f * r + 0.587f * g + 0.114f * b)
+            lumaGrid[i] = lum
+            val lumBin = lum.roundToInt().coerceIn(0, 255)
+            hist[lumBin]++
+            lumSum += lum
+            if (lumBin >= 242) clippedCount++
+
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            if (maxC > 0) {
+                satSum += (maxC - minC).toFloat() / maxC.toFloat()
+            }
+        }
+
+        val total = pixels.size.toFloat()
+        val meanLum = (lumSum / total).toFloat()
+        val meanSat = (satSum / total).toFloat()
+        val clippedRatio = clippedCount.toFloat() / total
+
+        val p05Target = (total * 0.05f).toInt()
+        val p50Target = (total * 0.50f).toInt()
+        val p95Target = (total * 0.95f).toInt()
+        var accum = 0
+        var p05 = 0f
+        var p50 = 128f
+        var p95 = 255f
+        var gotP05 = false
+        var gotP50 = false
+        for (bin in 0..255) {
+            accum += hist[bin]
+            if (!gotP05 && accum >= p05Target) {
+                p05 = bin.toFloat()
+                gotP05 = true
+            }
+            if (!gotP50 && accum >= p50Target) {
+                p50 = bin.toFloat()
+                gotP50 = true
+            }
+            if (accum >= p95Target) {
+                p95 = bin.toFloat()
+                break
+            }
+        }
+
+        var lapSum = 0.0
+        var lapSumSq = 0.0
+        var lapCount = 0
+        for (y in 1 until height - 1) {
+            val row = y * width
+            for (x in 1 until width - 1) {
+                val idx = row + x
+                val lap = lumaGrid[idx - width] + lumaGrid[idx + width] +
+                    lumaGrid[idx - 1] + lumaGrid[idx + 1] - 4f * lumaGrid[idx]
+                lapSum += lap
+                lapSumSq += lap * lap
+                lapCount++
+            }
+        }
+        val lapRms = if (lapCount > 0) {
+            val m = lapSum / lapCount
+            sqrt(((lapSumSq / lapCount) - m * m).coerceAtLeast(0.0)).toFloat()
+        } else 35f
+
+        return ImageMetrics(
+            meanLum = meanLum,
+            p05Lum = p05,
+            p50Lum = p50,
+            p95Lum = p95,
+            clippedHighlightRatio = clippedRatio,
+            meanSaturation = meanSat,
+            laplacianRms = lapRms
+        )
+    }
+
+    fun analyzeBitmapMetrics(bitmap: Bitmap): ImageMetrics {
+        val maxSample = 180
+        val scale = minOf(1f, maxSample.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
+        val sampleW = (bitmap.width * scale).roundToInt().coerceAtLeast(16)
+        val sampleH = (bitmap.height * scale).roundToInt().coerceAtLeast(16)
+        val sampled = if (sampleW < bitmap.width || sampleH < bitmap.height) {
+            Bitmap.createScaledBitmap(bitmap, sampleW, sampleH, true)
+        } else {
+            bitmap
+        }
+        val pixels = IntArray(sampled.width * sampled.height)
+        sampled.getPixels(pixels, 0, sampled.width, 0, 0, sampled.width, sampled.height)
+        val metrics = analyzePixelsMetrics(pixels, sampled.width, sampled.height)
+        if (sampled !== bitmap) sampled.recycle()
+        return metrics
+    }
+
+    fun computePlan(metrics: ImageMetrics): AutoEnhancePlan {
+        val isDark = metrics.meanLum < 105f || metrics.p50Lum < 96f
+        val isOverBright = metrics.p95Lum > 236f || metrics.clippedHighlightRatio > 0.07f || metrics.meanLum > 188f
+        val isBlurry = metrics.laplacianRms < 30f
+
+        var brightness = 0f
+        var highlights = 0f
+        var highlightProtection = 0.25f
+        var denoise = 0f
+
+        if (isDark) {
+            // Lift dark shadows toward balanced ~118-128 median, bounded by available highlight headroom
+            val desiredLift = ((122f - metrics.p50Lum) / 255f).coerceIn(0.06f, 0.36f)
+            val headroom = ((238f - metrics.p95Lum) / 255f).coerceIn(0.05f, 0.42f)
+            brightness = min(desiredLift, headroom + 0.14f).coerceIn(0.05f, 0.34f)
+            // Protect bright highlights (lamps/windows/sky) while lifting dark areas
+            highlightProtection = if (metrics.p95Lum > 190f || metrics.clippedHighlightRatio > 0.02f) {
+                0.78f
+            } else {
+                0.48f
+            }
+            highlights = if (metrics.p95Lum > 205f) -0.22f else -0.10f
+            // Smooth sensor grain / speckles ("bintik") when lifting low-light shadows
+            denoise = (brightness * 1.9f).coerceIn(0.22f, 0.68f)
+        } else if (isOverBright) {
+            // Pull back overly bright highlights without crushing the whole frame
+            brightness = (-((metrics.meanLum - 170f) / 380f)).coerceIn(-0.14f, -0.02f)
+            highlights = -0.26f
+            highlightProtection = 0.85f
+            denoise = 0.06f
+        } else {
+            // Balanced lighting: subtle protective roll-off if bright highlights exist
+            if (metrics.p95Lum > 224f) {
+                highlights = -0.10f
+                highlightProtection = 0.42f
+            }
+        }
+
+        // Sharpness boost for soft/blurry photos, damped if dark noise is high
+        val sharpness = when {
+            isBlurry -> {
+                val deficit = ((32f - metrics.laplacianRms) / 28f).coerceIn(0.15f, 1f)
+                val rawSharpen = 0.28f + deficit * 0.48f
+                if (isDark) rawSharpen.coerceAtMost(0.56f) else rawSharpen.coerceAtMost(0.76f)
+            }
+            metrics.laplacianRms < 45f -> 0.18f
+            else -> 0.08f
+        }
+
+        // Gentle contrast — avoid amplifying dark noise ("bintik") on low-light photos
+        val contrast = when {
+            isDark && (metrics.p95Lum - metrics.p05Lum) < 110f -> 1.07f
+            isDark -> 1.03f
+            isOverBright -> 1.06f
+            else -> 1.10f
+        }
+
+        // Balanced saturation boost if washed out
+        val saturation = when {
+            metrics.meanSaturation < 0.22f -> 1.18f
+            metrics.meanSaturation < 0.35f -> 1.10f
+            else -> 1.04f
+        }
+
+        val parts = buildList {
+            if (isDark) add("Terangkan Aman + Anti-Bintik")
+            if (isOverBright) add("Lindungi Sorotan Berlebih")
+            if (isBlurry) add("Pertajam Tepi Jelas")
+            if (isEmpty()) add("Keseimbangan Warna & Tajam Halus")
+        }
+
+        return AutoEnhancePlan(
+            brightness = brightness,
+            contrast = contrast,
+            saturation = saturation,
+            highlights = highlights,
+            sharpness = sharpness,
+            denoiseStrength = denoise,
+            highlightProtection = highlightProtection,
+            summary = parts.joinToString(" • "),
+            metrics = metrics
+        )
+    }
+
+    suspend fun computeAutoEnhance(bitmap: Bitmap): AutoEnhancePlan = withContext(Dispatchers.Default) {
+        computePlan(analyzeBitmapMetrics(bitmap))
+    }
 }
 
 object PhotoEditorEngine {
 
-    fun buildCombinedColorMatrix(params: PhotoEditParams): ColorMatrix {
+    fun buildCombinedColorMatrix(
+        params: PhotoEditParams,
+        includeExposureInMatrix: Boolean = true
+    ): ColorMatrix {
         val result = ColorMatrix()
 
         when (params.filterPreset) {
@@ -133,16 +381,69 @@ object PhotoEditorEngine {
                 result.postConcat(ColorMatrix().apply { setSaturation(1.38f) })
                 result.postConcat(contrastMatrix(1.12f))
             }
-            PhotoFilterPreset.WARM -> result.postConcat(warmthMatrix(0.18f))
-            PhotoFilterPreset.COOL -> result.postConcat(warmthMatrix(-0.18f))
+            PhotoFilterPreset.GOLDEN_HOUR -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(1.16f) })
+                result.postConcat(warmthMatrix(0.22f))
+                result.postConcat(tintRgbScaleMatrix(1.06f, 1.01f, 0.91f))
+                result.postConcat(contrastMatrix(1.06f))
+            }
+            PhotoFilterPreset.WARM -> result.postConcat(warmthMatrix(0.20f))
+            PhotoFilterPreset.COOL -> result.postConcat(warmthMatrix(-0.20f))
             PhotoFilterPreset.MONO -> {
                 result.postConcat(ColorMatrix().apply { setSaturation(0f) })
-                result.postConcat(contrastMatrix(1.15f))
+                result.postConcat(contrastMatrix(1.14f))
+            }
+            PhotoFilterPreset.NOIR -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(0f) })
+                result.postConcat(contrastMatrix(1.42f))
+                result.postConcat(shiftMatrix(-10f))
             }
             PhotoFilterPreset.CINEMATIC -> {
-                result.postConcat(ColorMatrix().apply { setSaturation(0.85f) })
+                result.postConcat(ColorMatrix().apply { setSaturation(0.84f) })
                 result.postConcat(contrastMatrix(1.18f))
                 result.postConcat(warmthMatrix(-0.08f))
+            }
+            PhotoFilterPreset.CYBER_TEAL -> {
+                result.postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.14f, -0.06f, 0.0f, 0f, 4f,
+                            -0.04f, 1.05f, 0.06f, 0f, 2f,
+                            0.0f, 0.14f, 1.12f, 0f, -6f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+                result.postConcat(contrastMatrix(1.12f))
+            }
+            PhotoFilterPreset.PASTEL -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(0.78f) })
+                result.postConcat(contrastMatrix(0.90f))
+                result.postConcat(shiftMatrix(16f))
+                result.postConcat(tintRgbScaleMatrix(1.04f, 1.0f, 1.03f))
+            }
+            PhotoFilterPreset.MATTE -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(0.88f) })
+                result.postConcat(contrastMatrix(0.88f))
+                result.postConcat(shiftMatrix(12f))
+            }
+            PhotoFilterPreset.FADE_FILM -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(0.75f) })
+                result.postConcat(contrastMatrix(0.92f))
+                result.postConcat(warmthMatrix(0.08f))
+                result.postConcat(shiftMatrix(14f))
+            }
+            PhotoFilterPreset.FRESH_GREEN -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(1.22f) })
+                result.postConcat(tintRgbScaleMatrix(0.96f, 1.08f, 0.99f))
+            }
+            PhotoFilterPreset.DRAMATIC -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(0.76f) })
+                result.postConcat(contrastMatrix(1.32f))
+            }
+            PhotoFilterPreset.HDR_CLEAR -> {
+                result.postConcat(ColorMatrix().apply { setSaturation(1.28f) })
+                result.postConcat(contrastMatrix(1.22f))
             }
             PhotoFilterPreset.VINTAGE -> {
                 val sepia = ColorMatrix().apply {
@@ -165,19 +466,11 @@ object PhotoEditorEngine {
         if (params.contrast != 1f) {
             result.postConcat(contrastMatrix(params.contrast))
         }
-        val combinedBrightness = (params.brightness + params.highlights * 0.45f).coerceIn(-0.6f, 0.6f)
-        if (combinedBrightness != 0f) {
-            val shift = combinedBrightness * 255f
-            result.postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        1f, 0f, 0f, 0f, shift,
-                        0f, 1f, 0f, 0f, shift,
-                        0f, 0f, 1f, 0f, shift,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
+        if (includeExposureInMatrix) {
+            val combinedBrightness = (params.brightness + params.highlights * 0.45f).coerceIn(-0.6f, 0.6f)
+            if (combinedBrightness != 0f) {
+                result.postConcat(shiftMatrix(combinedBrightness * 255f))
+            }
         }
         if (params.warmth != 0f) {
             result.postConcat(warmthMatrix(params.warmth))
@@ -185,6 +478,24 @@ object PhotoEditorEngine {
 
         return result
     }
+
+    private fun shiftMatrix(shift: Float): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            1f, 0f, 0f, 0f, shift,
+            0f, 1f, 0f, 0f, shift,
+            0f, 0f, 1f, 0f, shift,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun tintRgbScaleMatrix(r: Float, g: Float, b: Float): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            r, 0f, 0f, 0f, 0f,
+            0f, g, 0f, 0f, 0f,
+            0f, 0f, b, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
 
     private fun contrastMatrix(contrast: Float): ColorMatrix {
         val translate = (-0.5f * contrast + 0.5f) * 255f
@@ -268,7 +579,7 @@ object PhotoEditorEngine {
         originalName: String
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val decodeMax = if (params.hasPixelPipelineEffects) 1600 else 2560
+            val decodeMax = if (params.hasPixelPipelineEffects) 1600 else 2400
             val rawBitmap = decodeScaledBitmap(context, sourceUri, maxDim = decodeMax)
                 ?: error("Format gambar ini tidak mendukung pengeditan piksel langsung.")
 
@@ -302,7 +613,6 @@ object PhotoEditorEngine {
             if (outBitmap !== cropped) cropped.recycle()
             customBgBitmap?.recycle()
 
-            // Bake vignette, coretan, blur/mosaic strokes, texts, and emoji/custom stickers
             val mutableFinal = if (outBitmap.isMutable) outBitmap else {
                 outBitmap.copy(Bitmap.Config.ARGB_8888, true).also { outBitmap.recycle() }
             }
@@ -329,7 +639,6 @@ object PhotoEditorEngine {
         val minDim = minOf(w, h)
         val canvas = Canvas(canvasBitmap)
 
-        // 1. Vignette overlay
         if (params.vignette > 0.02f) {
             val radius = hypot(w * 0.5f, h * 0.5f).coerceAtLeast(1f)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -349,7 +658,6 @@ object PhotoEditorEngine {
             canvas.drawRect(0f, 0f, w, h, paint)
         }
 
-        // 2. Mosaic / Blur strokes + Freehand Coretan strokes
         val mosaicStrokes = params.drawStrokes.filter { it.isMosaic && it.points.isNotEmpty() }
         if (mosaicStrokes.isNotEmpty()) {
             val blockSize = (minDim * 0.022f).roundToInt().coerceIn(10, 44)
@@ -413,7 +721,6 @@ object PhotoEditorEngine {
             }
         }
 
-        // 3. Emoji & Custom Manual Stickers
         params.stickerOverlays.forEach { sticker ->
             val cx = sticker.xNorm * w
             val cy = sticker.yNorm * h
@@ -440,7 +747,6 @@ object PhotoEditorEngine {
             }
         }
 
-        // 4. Text Overlays
         params.textOverlays.forEach { txt ->
             val cx = txt.xNorm * w
             val cy = txt.yNorm * h
@@ -541,16 +847,207 @@ object PhotoEditorEngine {
             working = blurred
         }
 
+        val needsToneOrSharpen = params.sharpness > 0.02f ||
+            params.denoiseStrength > 0.02f ||
+            params.highlightProtection > 0.02f
+
+        if (needsToneOrSharpen) {
+            val enhanced = applyHighlightSafeToneAndSharpen(
+                source = working,
+                brightness = params.brightness,
+                highlights = params.highlights,
+                highlightProtection = params.highlightProtection,
+                denoiseStrength = params.denoiseStrength,
+                sharpness = params.sharpness
+            )
+            if (working !== source) working.recycle()
+            working = enhanced
+        }
+
         if (!applyColorFilter) return working
 
         val outBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBitmap)
+        val matrix = buildCombinedColorMatrix(
+            params = params,
+            // If highlightProtection handled brightness/highlights in floating-point shoulder curve, don't linear-clip again
+            includeExposureInMatrix = params.highlightProtection <= 0.02f
+        )
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(buildCombinedColorMatrix(params))
+            colorFilter = ColorMatrixColorFilter(matrix)
         }
         canvas.drawBitmap(working, 0f, 0f, paint)
         if (working !== source) working.recycle()
         return outBitmap
+    }
+
+    /**
+     * 1. Filmic shadow lift + highlight shoulder roll-off (brightens dark areas cleanly without blowing out brights)
+     * 2. Edge-preserving shadow denoise (prevents grain/speckles "bintik" after brightening)
+     * 3. Noise-coring Unsharp Mask sharpening (crisp edges without speckled artifacts)
+     */
+    private fun applyHighlightSafeToneAndSharpen(
+        source: Bitmap,
+        brightness: Float,
+        highlights: Float,
+        highlightProtection: Float,
+        denoiseStrength: Float,
+        sharpness: Float
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        val total = w * h
+        var pixels = IntArray(total)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        // Stage A: Highlight-safe filmic shadow lift & shoulder compression
+        if (highlightProtection > 0.02f) {
+            val liftStrength = brightness.coerceAtLeast(-0.35f)
+            val shoulderK = (highlightProtection * 2.2f).coerceIn(0f, 3.0f)
+            val hlAdjust = highlights
+            for (i in 0 until total) {
+                val p = pixels[i]
+                val r = ((p shr 16) and 0xFF) / 255f
+                val g = ((p shr 8) and 0xFF) / 255f
+                val b = (p and 0xFF) / 255f
+                val lum = (0.299f * r + 0.587f * g + 0.114f * b).coerceIn(0.001f, 1f)
+
+                var targetLum = lum
+                if (liftStrength > 0.005f) {
+                    // Shadows get smooth boost while already-bright regions (>0.78) taper to 0 lift
+                    val shadowMask = (1f - lum).pow(1.45f)
+                    targetLum += liftStrength * 1.38f * shadowMask
+                } else if (liftStrength < -0.005f) {
+                    targetLum += liftStrength * 0.9f
+                }
+
+                // Highlight trim & smooth shoulder compression above 0.72
+                if (targetLum > 0.65f && hlAdjust < 0f) {
+                    val hiMask = ((targetLum - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                    targetLum += hlAdjust * 0.32f * hiMask
+                }
+                if (targetLum > 0.72f && shoulderK > 0.02f) {
+                    val excess = targetLum - 0.72f
+                    val maxSpan = 0.28f
+                    targetLum = 0.72f + (excess / (1f + shoulderK * (excess / maxSpan)))
+                }
+
+                targetLum = targetLum.coerceIn(0f, 0.992f)
+                val ratio = (targetLum / lum).coerceIn(0.35f, 3.2f)
+                // Gently preserve color without clipping single channels
+                val maxCh = maxOf(r * ratio, g * ratio, b * ratio)
+                val safeScale = if (maxCh > 1f) ratio / (0.35f + 0.65f * maxCh) else ratio
+
+                val nr = ((r * safeScale) * 255f).roundToInt().coerceIn(0, 255)
+                val ng = ((g * safeScale) * 255f).roundToInt().coerceIn(0, 255)
+                val nb = ((b * safeScale) * 255f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+
+        // Stage B: Edge-preserving 3x3 spatial denoise ("anti-bintik") strongest in shadows/flat zones
+        if (denoiseStrength > 0.02f && w >= 3 && h >= 3) {
+            val denoised = IntArray(total)
+            pixels.copyInto(denoised)
+            val edgeDiffThreshold = (20 + (denoiseStrength * 26f).roundToInt()).coerceIn(18, 52)
+            val blendWeightMax = (0.38f + denoiseStrength * 0.45f).coerceIn(0.2f, 0.85f)
+
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    val idx = row + x
+                    val c = pixels[idx]
+                    val cr = (c shr 16) and 0xFF
+                    val cg = (c shr 8) and 0xFF
+                    val cb = c and 0xFF
+                    val cLum = (cr * 77 + cg * 150 + cb * 29) shr 8
+
+                    var sumR = cr * 2
+                    var sumG = cg * 2
+                    var sumB = cb * 2
+                    var weightSum = 2
+
+                    for (dy in -1..1) {
+                        val nRow = (y + dy) * w
+                        for (dx in -1..1) {
+                            if (dx == 0 && dy == 0) continue
+                            val np = pixels[nRow + x + dx]
+                            val nr = (np shr 16) and 0xFF
+                            val ng = (np shr 8) and 0xFF
+                            val nb = np and 0xFF
+                            val nLum = (nr * 77 + ng * 150 + nb * 29) shr 8
+                            if (abs(nLum - cLum) <= edgeDiffThreshold) {
+                                sumR += nr
+                                sumG += ng
+                                sumB += nb
+                                weightSum++
+                            }
+                        }
+                    }
+
+                    if (weightSum > 2) {
+                        // Shadows receive stronger smoothing than bright sunlit textures
+                        val shadowBoost = if (cLum < 120) 1f else 0.55f
+                        val alpha = (blendWeightMax * shadowBoost).coerceIn(0f, 0.85f)
+                        val avgR = sumR.toFloat() / weightSum
+                        val avgG = sumG.toFloat() / weightSum
+                        val avgB = sumB.toFloat() / weightSum
+                        val outR = (cr * (1f - alpha) + avgR * alpha).roundToInt().coerceIn(0, 255)
+                        val outG = (cg * (1f - alpha) + avgG * alpha).roundToInt().coerceIn(0, 255)
+                        val outB = (cb * (1f - alpha) + avgB * alpha).roundToInt().coerceIn(0, 255)
+                        denoised[idx] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+                    }
+                }
+            }
+            pixels = denoised
+        }
+
+        // Stage C: Thresholded Unsharp Mask (edges sharpened cleanly without speckling flat noise)
+        if (sharpness > 0.02f && w >= 3 && h >= 3) {
+            val luma = FloatArray(total)
+            for (i in 0 until total) {
+                val p = pixels[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+            }
+
+            val sharpened = IntArray(total)
+            pixels.copyInto(sharpened)
+            val amount = (sharpness * 1.75f).coerceIn(0f, 1.9f)
+            // Higher coring threshold when denoise was active so sensor speckles aren't sharpened back
+            val coringMin = 3.5f + denoiseStrength * 9.5f
+
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    val idx = row + x
+                    val centerL = luma[idx]
+                    val blurL = (
+                        centerL * 4f +
+                            (luma[idx - 1] + luma[idx + 1] + luma[idx - w] + luma[idx + w]) * 2f +
+                            (luma[idx - w - 1] + luma[idx - w + 1] + luma[idx + w - 1] + luma[idx + w + 1])
+                        ) / 16f
+
+                    val diff = centerL - blurL
+                    val absDiff = abs(diff)
+                    if (absDiff <= coringMin) continue
+
+                    val gate = ((absDiff - coringMin) / (coringMin * 1.4f)).coerceIn(0f, 1f)
+                    val delta = (diff * amount * gate).coerceIn(-46f, 46f)
+
+                    val p = pixels[idx]
+                    val nr = (((p shr 16) and 0xFF) + delta).roundToInt().coerceIn(0, 255)
+                    val ng = (((p shr 8) and 0xFF) + delta).roundToInt().coerceIn(0, 255)
+                    val nb = ((p and 0xFF) + delta).roundToInt().coerceIn(0, 255)
+                    sharpened[idx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+                }
+            }
+            pixels = sharpened
+        }
+
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private fun compositeBackground(

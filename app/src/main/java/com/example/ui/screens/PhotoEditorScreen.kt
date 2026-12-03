@@ -32,10 +32,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BlurCircular
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Brush
@@ -55,6 +58,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +70,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +112,7 @@ import com.example.data.media.CropAspectRatio
 import com.example.data.media.DrawStroke
 import com.example.data.media.GalleryImageLoader
 import com.example.data.media.MotionBlurMode
+import com.example.data.media.PhotoAutoEnhancer
 import com.example.data.media.PhotoEditParams
 import com.example.data.media.PhotoEditorEngine
 import com.example.data.media.PhotoFilterPreset
@@ -115,6 +122,7 @@ import com.example.data.media.SubjectMaskResult
 import com.example.data.media.TextOverlayItem
 import com.example.data.model.MediaItemEntity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -139,15 +147,17 @@ private val BUILTIN_EMOJIS = listOf(
 fun PhotoEditorScreen(
     item: MediaItemEntity,
     isSaving: Boolean,
+    initialTab: Int = 0,
     onCancel: () -> Unit,
     onSaveCopy: (PhotoEditParams) -> Unit
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val editorScope = rememberCoroutineScope()
 
     var params by remember { mutableStateOf(PhotoEditParams()) }
     // 0: Filter, 1: Adjust, 2: Crop & Straighten, 3: Coret & Mosaik, 4: Teks & Stiker, 5: Motion, 6: Latar
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 6)) }
 
     var previewBaseBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var subjectMask by remember { mutableStateOf<SubjectMaskResult?>(null) }
@@ -155,6 +165,7 @@ fun PhotoEditorScreen(
     var renderedPreviewImage by remember { mutableStateOf<ImageBitmap?>(null) }
     var isExtractingMask by remember { mutableStateOf(false) }
     var isRenderingEffects by remember { mutableStateOf(false) }
+    var isAutoAnalyzing by remember { mutableStateOf(false) }
 
     // Brush state
     var brushIsMosaic by remember { mutableStateOf(false) }
@@ -169,6 +180,42 @@ fun PhotoEditorScreen(
 
     val colorMatrix = remember(params) {
         ColorMatrix(PhotoEditorEngine.buildCombinedColorMatrix(params).array)
+    }
+
+    val runSmartAutoEnhance: () -> Unit = {
+        if (!isAutoAnalyzing) {
+            editorScope.launch {
+                isAutoAnalyzing = true
+                val existing = previewBaseBitmap
+                val analysisBmp = existing ?: PhotoEditorEngine.loadPreviewSourceBitmap(
+                    context = context,
+                    sourceUri = Uri.parse(item.uriString),
+                    rotationDegrees = params.rotationDegrees,
+                    straightenDegrees = params.straightenDegrees,
+                    flipHorizontal = params.flipHorizontal,
+                    cropRatio = params.cropRatio,
+                    maxDim = 540
+                )
+                if (analysisBmp != null) {
+                    val plan = PhotoAutoEnhancer.computeAutoEnhance(analysisBmp)
+                    if (existing == null && analysisBmp !== previewBaseBitmap) {
+                        analysisBmp.recycle()
+                    }
+                    params = params.copy(
+                        brightness = plan.brightness,
+                        contrast = plan.contrast,
+                        saturation = plan.saturation,
+                        highlights = plan.highlights,
+                        sharpness = plan.sharpness,
+                        denoiseStrength = plan.denoiseStrength,
+                        highlightProtection = plan.highlightProtection,
+                        autoEnhanceApplied = true,
+                        autoEnhanceSummary = plan.summary
+                    )
+                }
+                isAutoAnalyzing = false
+            }
+        }
     }
 
     val bgPhotoPickerLauncher = rememberLauncherForActivityResult(
@@ -196,6 +243,16 @@ fun PhotoEditorScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            renderedPreviewImage = null
+            previewBaseBitmap?.recycle()
+            previewBaseBitmap = null
+            customBgBitmap?.recycle()
+            customBgBitmap = null
+        }
+    }
+
     LaunchedEffect(
         item.uriString,
         params.hasPixelPipelineEffects,
@@ -205,6 +262,7 @@ fun PhotoEditorScreen(
         params.cropRatio
     ) {
         if (!params.hasPixelPipelineEffects) {
+            previewBaseBitmap?.recycle()
             previewBaseBitmap = null
             subjectMask = null
             renderedPreviewImage = null
@@ -218,7 +276,9 @@ fun PhotoEditorScreen(
             flipHorizontal = params.flipHorizontal,
             cropRatio = params.cropRatio
         )
+        val old = previewBaseBitmap
         previewBaseBitmap = base
+        if (old != null && old !== base) old.recycle()
         subjectMask = null
     }
 
@@ -232,10 +292,13 @@ fun PhotoEditorScreen(
     }
 
     LaunchedEffect(params.customBackgroundUri) {
-        customBgBitmap = PhotoEditorEngine.loadCustomBackgroundBitmap(
+        val nextBg = PhotoEditorEngine.loadCustomBackgroundBitmap(
             context = context,
             uriString = params.customBackgroundUri
         )
+        val oldBg = customBgBitmap
+        customBgBitmap = nextBg
+        if (oldBg != null && oldBg !== nextBg) oldBg.recycle()
     }
 
     LaunchedEffect(
@@ -247,6 +310,9 @@ fun PhotoEditorScreen(
         params.saturation,
         params.warmth,
         params.highlights,
+        params.sharpness,
+        params.denoiseStrength,
+        params.highlightProtection,
         params.filterPreset,
         params.motionBlurMode,
         params.motionBlurIntensity,
@@ -285,18 +351,53 @@ fun PhotoEditorScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TextButton(onClick = onCancel, enabled = !isSaving) {
                 Text("Batal", color = Color.White)
             }
-            IconButton(
-                onClick = { params = PhotoEditParams() },
-                enabled = !isSaving
-            ) {
-                Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = Color.White)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    onClick = runSmartAutoEnhance,
+                    enabled = !isSaving && !isAutoAnalyzing,
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (params.autoEnhanceApplied) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier.testTag("editor_auto_enhance_btn")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        if (isAutoAnalyzing) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoFixHigh,
+                                contentDescription = "Otomatis Cerdas",
+                                tint = if (params.autoEnhanceApplied) MaterialTheme.colorScheme.onPrimary else Color(0xFFC8A97E),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Auto",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (params.autoEnhanceApplied) MaterialTheme.colorScheme.onPrimary else Color.White
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { params = PhotoEditParams() },
+                    enabled = !isSaving
+                ) {
+                    Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = Color.White)
+                }
             }
             Button(
                 onClick = { onSaveCopy(params) },
@@ -658,7 +759,27 @@ fun PhotoEditorScreen(
                             items(PhotoFilterPreset.entries) { preset ->
                                 FilterChip(
                                     selected = params.filterPreset == preset,
-                                    onClick = { params = params.copy(filterPreset = preset) },
+                                    onClick = {
+                                        val nextSharpen = if (preset == PhotoFilterPreset.HDR_CLEAR && params.sharpness < 0.25f) {
+                                            0.28f
+                                        } else {
+                                            params.sharpness
+                                        }
+                                        params = params.copy(filterPreset = preset, sharpness = nextSharpen)
+                                    },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.swatchHex))
+                                                .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    ),
                                     label = { Text(preset.label) }
                                 )
                             }
@@ -666,15 +787,79 @@ fun PhotoEditorScreen(
                     }
                     1 -> {
                         Column(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(225.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            EditorSlider("Kecerahan", params.brightness, -0.45f..0.45f) { params = params.copy(brightness = it) }
-                            EditorSlider("Kontras", params.contrast, 0.6f..1.6f) { params = params.copy(contrast = it) }
-                            EditorSlider("Saturasi", params.saturation, 0f..1.8f) { params = params.copy(saturation = it) }
-                            EditorSlider("Kehangatan", params.warmth, -0.35f..0.35f) { params = params.copy(warmth = it) }
-                            EditorSlider("Sorotan", params.highlights, -0.35f..0.35f) { params = params.copy(highlights = it) }
-                            EditorSlider("Vignette", params.vignette, 0f..0.75f) { params = params.copy(vignette = it) }
+                            Surface(
+                                onClick = runSmartAutoEnhance,
+                                enabled = !isAutoAnalyzing,
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (params.autoEnhanceApplied) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                } else {
+                                    Color.White.copy(alpha = 0.08f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AutoFixHigh,
+                                        contentDescription = "Auto Cerdas",
+                                        tint = Color(0xFFC8A97E),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (params.autoEnhanceApplied) "Edit Otomatis Diterapkan" else "Edit Otomatis Cerdas",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = params.autoEnhanceSummary
+                                                ?: "Analisis cahaya & ketajaman: atasi buram/gelap tanpa overexposure atau bintik.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.72f)
+                                        )
+                                    }
+                                }
+                            }
+                            EditorSlider("Pertajam ${(params.sharpness * 100).roundToInt()}%", params.sharpness, 0f..1f) {
+                                params = params.copy(sharpness = it)
+                            }
+                            EditorSlider("Anti-Bintik", params.denoiseStrength, 0f..1f) {
+                                params = params.copy(denoiseStrength = it)
+                            }
+                            EditorSlider("Kecerahan", params.brightness, -0.45f..0.45f) {
+                                params = params.copy(brightness = it)
+                            }
+                            EditorSlider("Lindung Sorotan", params.highlightProtection, 0f..1f) {
+                                params = params.copy(highlightProtection = it)
+                            }
+                            EditorSlider("Kontras", params.contrast, 0.6f..1.6f) {
+                                params = params.copy(contrast = it)
+                            }
+                            EditorSlider("Saturasi", params.saturation, 0f..1.8f) {
+                                params = params.copy(saturation = it)
+                            }
+                            EditorSlider("Kehangatan", params.warmth, -0.35f..0.35f) {
+                                params = params.copy(warmth = it)
+                            }
+                            EditorSlider("Sorotan", params.highlights, -0.35f..0.35f) {
+                                params = params.copy(highlights = it)
+                            }
+                            EditorSlider("Vignette", params.vignette, 0f..0.75f) {
+                                params = params.copy(vignette = it)
+                            }
                         }
                     }
                     2 -> {

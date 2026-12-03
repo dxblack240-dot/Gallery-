@@ -43,7 +43,7 @@ object MediaAnalyzerEngine {
         }
 
         val uri = Uri.parse(item.uriString)
-        val bitmap = decodeScaledBitmap(context, uri, maxDim = 720)
+        val bitmap = decodeScaledBitmap(context, uri, maxDim = 480)
             ?: return@withContext MediaAnalysisResult("", "", 0, item.blurScore)
 
         val blurScore = MediaInspector.computeBlurScore(context, uri)

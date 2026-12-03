@@ -19,7 +19,7 @@ sealed interface GalleryRoute {
     ) : GalleryRoute
 
     @Serializable
-    data class Editor(val mediaId: String) : GalleryRoute
+    data class Editor(val mediaId: String, val initialTab: Int = 0) : GalleryRoute
 
     @Serializable
     data class VideoEditor(val mediaId: String) : GalleryRoute

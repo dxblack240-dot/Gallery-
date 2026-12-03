@@ -9,61 +9,103 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Collections
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.local.GalleryDatabase
-import com.example.data.model.CloudSyncState
+import com.example.data.media.AudioExportResult
+import com.example.data.model.MediaItemEntity
 import com.example.data.prefs.GalleryPreferences
 import com.example.data.repo.GalleryRepository
 import com.example.ui.GalleryViewModel
 import com.example.ui.components.AddMediaBottomSheet
 import com.example.ui.components.AssignAlbumDialog
 import com.example.ui.components.CreateAlbumDialog
+import com.example.ui.components.EditorialNavItem
+import com.example.ui.components.FloatingCapsuleBottomBar
+import com.example.ui.components.LongPressBlurPreviewOverlay
+import com.example.ui.components.MenuPanelBottomSheet
 import com.example.ui.navigation.GalleryRoute
 import com.example.ui.screens.AlbumDetailScreen
 import com.example.ui.screens.AlbumsTabScreen
@@ -71,7 +113,6 @@ import com.example.ui.screens.CleanerScreen
 import com.example.ui.screens.CloudSyncScreen
 import com.example.ui.screens.CollageGifScreen
 import com.example.ui.screens.MediaViewerScreen
-import com.example.ui.screens.MenuTabScreen
 import com.example.ui.screens.PhotoEditorScreen
 import com.example.ui.screens.PhotoMapScreen
 import com.example.ui.screens.PicturesTabScreen
@@ -83,9 +124,11 @@ import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.theme.OneGalleryTheme
 import com.example.ui.util.Formatters
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,7 +148,9 @@ class MainActivity : FragmentActivity() {
 
             OneGalleryTheme(
                 themeMode = settings.themeMode,
-                dynamicColor = settings.dynamicColor
+                dynamicColor = settings.dynamicColor,
+                accentPreset = settings.accentPreset,
+                cornerStyle = settings.cornerStyle
             ) {
                 OneGalleryApp(
                     viewModel = galleryViewModel,
@@ -118,16 +163,16 @@ class MainActivity : FragmentActivity() {
 
 private enum class HomeTab(
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val icon: ImageVector,
     val testTag: String
 ) {
-    PICTURES("Foto", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_pictures"),
-    ALBUMS("Album", Icons.Filled.Collections, Icons.Outlined.Collections, "nav_albums"),
-    STORIES("Cerita", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_stories"),
-    MENU("Menu", Icons.Filled.Menu, Icons.Outlined.Menu, "nav_menu")
+    PICTURES("Foto", Icons.Outlined.PhotoLibrary, "nav_pictures"),
+    ALBUMS("Album", Icons.Outlined.Collections, "nav_albums"),
+    STORIES("Cerita", Icons.Outlined.AutoAwesome, "nav_stories"),
+    MENU("Menu", Icons.Outlined.Menu, "nav_menu")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OneGalleryApp(
     viewModel: GalleryViewModel,
@@ -136,6 +181,7 @@ private fun OneGalleryApp(
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
 
     val activeMedia by viewModel.visibleActiveMedia.collectAsStateWithLifecycle()
     val rawActiveMedia by viewModel.activeMedia.collectAsStateWithLifecycle()
@@ -157,6 +203,8 @@ private fun OneGalleryApp(
     val decryptedVaultUriMap by viewModel.decryptedVaultUriMap.collectAsStateWithLifecycle()
     val isSavingEdit by viewModel.isSavingEdit.collectAsStateWithLifecycle()
     val videoExportProgress by viewModel.videoExportProgress.collectAsStateWithLifecycle()
+    val audioConvertProgress by viewModel.audioConvertProgress.collectAsStateWithLifecycle()
+    val convertedAudioResult by viewModel.convertedAudioResult.collectAsStateWithLifecycle()
     val aiScanProgress by viewModel.aiScanProgress.collectAsStateWithLifecycle()
 
     var pendingTargetAlbumId by remember { mutableStateOf<String?>(null) }
@@ -164,8 +212,11 @@ private fun OneGalleryApp(
     var pendingCloudPassphrase by remember { mutableStateOf("") }
 
     var showImportSheet by remember { mutableStateOf(false) }
+    var showMenuSheet by remember { mutableStateOf(false) }
     var assignAlbumTargetIds by remember { mutableStateOf<List<String>?>(null) }
     var showQuickCreateAlbum by remember { mutableStateOf(false) }
+    var longPressedPreviewItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var quickInfoItem by remember { mutableStateOf<MediaItemEntity?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
@@ -231,6 +282,15 @@ private fun OneGalleryApp(
         pendingCloudPassphrase = ""
     }
 
+    val saveConvertedAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/mp4")
+    ) { targetUri ->
+        val audioResult = convertedAudioResult
+        if (targetUri != null && audioResult != null) {
+            viewModel.exportAudioToDocumentUri(audioResult, targetUri)
+        }
+    }
+
     LaunchedEffect(incomingViewUri) {
         if (incomingViewUri != null) {
             viewModel.importMedia(
@@ -266,243 +326,308 @@ private fun OneGalleryApp(
         cameraLauncher.launch(uri)
     }
 
+    val openLatestInStudio: (Int) -> Unit = { tabIdx ->
+        val latestPhoto = activeMedia.firstOrNull { !it.isVideo }
+        if (latestPhoto != null) {
+            navController.navigate(GalleryRoute.Editor(mediaId = latestPhoto.id, initialTab = tabIdx))
+        } else {
+            uiScope.launch {
+                snackbarHostState.showSnackbar("Tambahkan foto terlebih dahulu untuk dibuka di Studio Kreatif.")
+            }
+            showImportSheet = true
+        }
+    }
+
+    val convertLatestVideoToAudio: () -> Unit = {
+        val latestVideo = activeMedia.firstOrNull { it.isVideo }
+        if (latestVideo != null) {
+            viewModel.convertVideoToAudio(latestVideo)
+        } else {
+            uiScope.launch {
+                snackbarHostState.showSnackbar("Tambahkan video terlebih dahulu untuk dikonversi ke audio.")
+            }
+            showImportSheet = true
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = GalleryRoute.Home
     ) {
         composable<GalleryRoute.Home> {
             var currentTabIndex by rememberSaveable { mutableIntStateOf(0) }
-            val currentTab = HomeTab.entries[currentTabIndex]
+            val currentTab = HomeTab.entries[currentTabIndex.coerceIn(0, 2)]
+            var isCapsuleVisible by remember { mutableStateOf(true) }
+
+            LaunchedEffect(currentTabIndex) {
+                isCapsuleVisible = true
+            }
 
             if (selectedIds.isNotEmpty() && currentTab == HomeTab.PICTURES) {
                 BackHandler { viewModel.clearSelection() }
             }
 
+            val capsuleScrollConnection = remember {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (available.y < -12f) {
+                            isCapsuleVisible = false
+                        } else if (available.y > 12f) {
+                            isCapsuleVisible = true
+                        }
+                        return Offset.Zero
+                    }
+                }
+            }
+
+            val backgroundBlurRadius by animateDpAsState(
+                targetValue = if (longPressedPreviewItem != null) 18.dp else 0.dp,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "bg_blur"
+            )
+
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useRail = maxWidth >= 600.dp
 
-                Scaffold(
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (!useRail && selectedIds.isEmpty()) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                HomeTab.entries.forEachIndexed { index, tab ->
-                                    val selected = index == currentTabIndex
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { currentTabIndex = index },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
-                                        },
-                                        label = { Text(tab.label) },
-                                        modifier = Modifier.testTag(tab.testTag)
-                                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (backgroundBlurRadius > 0.dp) Modifier.blur(backgroundBlurRadius) else Modifier)
+                ) {
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useRail && selectedIds.isEmpty()) {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxHeight()
+                                ) {
+                                    HomeTab.entries.forEachIndexed { index, tab ->
+                                        val selected = if (tab == HomeTab.MENU) showMenuSheet else index == currentTabIndex
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = {
+                                                if (tab == HomeTab.MENU) showMenuSheet = true
+                                                else currentTabIndex = index
+                                            },
+                                            icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
+                                            label = { Text(tab.label) },
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
-                ) { innerPadding ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        if (useRail && selectedIds.isEmpty()) {
-                            NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxHeight()
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .nestedScroll(capsuleScrollConnection)
                             ) {
-                                HomeTab.entries.forEachIndexed { index, tab ->
-                                    val selected = index == currentTabIndex
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { currentTabIndex = index },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = tab.label
-                                            )
-                                        },
-                                        label = { Text(tab.label) },
-                                        modifier = Modifier.testTag(tab.testTag)
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            when (currentTab) {
-                                HomeTab.PICTURES -> {
-                                    PicturesTabScreen(
-                                        sections = timelineSections,
-                                        allActiveMedia = activeMedia,
-                                        selectedFilter = selectedFilter,
-                                        searchQuery = searchQuery,
-                                        gridColumns = settings.gridColumns,
-                                        groupingMode = settings.groupingMode,
-                                        selectedIds = selectedIds,
-                                        onSelectFilter = viewModel::selectFilter,
-                                        onSearchQueryChange = viewModel::updateSearchQuery,
-                                        onSelectGroupingMode = viewModel::setGroupingMode,
-                                        onSetGridColumns = viewModel::setGridColumns,
-                                        onMediaClick = { item ->
-                                            navController.navigate(GalleryRoute.Viewer(mediaId = item.id))
-                                        },
-                                        onToggleSelection = viewModel::toggleSelection,
-                                        onSetSelection = viewModel::setSelection,
-                                        onSelectAll = {
-                                            val allVisibleIds = timelineSections.flatMap { it.items }.map { it.id }
-                                            viewModel.selectAll(allVisibleIds)
-                                        },
-                                        onClearSelection = viewModel::clearSelection,
-                                        onOpenImportSheet = { showImportSheet = true },
-                                        onPickPhotoPickerDirect = { launchPhotoPicker(null) },
-                                        onPickDocumentsDirect = { launchDocumentPicker(null) },
-                                        onTakePhotoDirect = { launchCamera(null) },
-                                        onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) },
-                                        onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
-                                        onOpenCollageGif = { ids ->
-                                            navController.navigate(
-                                                GalleryRoute.CollageGif(initialIdsCsv = ids.joinToString(","))
-                                            )
-                                        },
-                                        onFavoriteSelected = {
-                                            val ids = selectedIds.toList()
-                                            val selectedItems = activeMedia.filter { it.id in selectedIds }
-                                            val targetFav = selectedItems.any { !it.isFavorite }
-                                            viewModel.toggleFavorite(ids, targetFav)
-                                            viewModel.clearSelection()
-                                        },
-                                        onMoveToAlbumSelected = {
-                                            assignAlbumTargetIds = selectedIds.toList()
-                                        },
-                                        onLockSelected = {
-                                            viewModel.moveItemsToVault(selectedIds.toList())
-                                        },
-                                        onShareSelected = {
-                                            val selectedItems = activeMedia.filter { it.id in selectedIds }
-                                            Formatters.shareMediaItems(
-                                                context = context,
-                                                items = selectedItems,
-                                                stripLocation = settings.stripLocationOnShare
-                                            )
-                                            viewModel.clearSelection()
-                                        },
-                                        onDeleteSelected = {
-                                            viewModel.moveSelectedToTrash(selectedIds.toList())
-                                        }
-                                    )
-                                }
-
-                                HomeTab.ALBUMS -> {
-                                    AlbumsTabScreen(
-                                        albums = albumSummaries,
-                                        userAlbums = userAlbums,
-                                        showHiddenAlbums = settings.showHiddenAlbums,
-                                        onToggleShowHidden = viewModel::setShowHiddenAlbums,
-                                        onAlbumClick = { summary ->
-                                            navController.navigate(
-                                                GalleryRoute.AlbumDetail(
-                                                    albumId = summary.id,
-                                                    albumName = summary.name
-                                                )
-                                            )
-                                        },
-                                        onCreateAlbum = viewModel::createAlbum,
-                                        onRenameAlbum = viewModel::renameAlbum,
-                                        onSetAlbumPinned = viewModel::setAlbumPinned,
-                                        onSetAlbumHidden = viewModel::setAlbumHidden,
-                                        onMergeAlbums = viewModel::mergeAlbums,
-                                        onDeleteAlbum = viewModel::deleteAlbum
-                                    )
-                                }
-
-                                HomeTab.STORIES -> {
-                                    StoriesTabScreen(
-                                        activeMedia = activeMedia,
-                                        stories = storyCollections,
-                                        onOpenStory = { story, startSlideshow ->
-                                            if (startSlideshow && story.items.isNotEmpty()) {
+                                when (currentTab) {
+                                    HomeTab.PICTURES -> {
+                                        PicturesTabScreen(
+                                            sections = timelineSections,
+                                            allActiveMedia = activeMedia,
+                                            selectedFilter = selectedFilter,
+                                            searchQuery = searchQuery,
+                                            gridColumns = settings.gridColumns,
+                                            groupingMode = settings.groupingMode,
+                                            sortOrder = settings.sortOrder,
+                                            selectedIds = selectedIds,
+                                            onSelectFilter = viewModel::selectFilter,
+                                            onSearchQueryChange = viewModel::updateSearchQuery,
+                                            onSelectGroupingMode = viewModel::setGroupingMode,
+                                            onSelectSortOrder = viewModel::setSortOrder,
+                                            onSetGridColumns = viewModel::setGridColumns,
+                                            onMediaClick = { item ->
+                                                navController.navigate(GalleryRoute.Viewer(mediaId = item.id))
+                                            },
+                                            onLongPressPreview = { item ->
+                                                longPressedPreviewItem = item
+                                            },
+                                            onToggleSelection = viewModel::toggleSelection,
+                                            onSetSelection = viewModel::setSelection,
+                                            onSelectAll = {
+                                                val allVisibleIds = timelineSections.flatMap { it.items }.map { it.id }
+                                                viewModel.selectAll(allVisibleIds)
+                                            },
+                                            onClearSelection = viewModel::clearSelection,
+                                            onOpenImportSheet = { showImportSheet = true },
+                                            onPickPhotoPickerDirect = { launchPhotoPicker(null) },
+                                            onPickDocumentsDirect = { launchDocumentPicker(null) },
+                                            onTakePhotoDirect = { launchCamera(null) },
+                                            onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) },
+                                            onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
+                                            onOpenCollageGif = { ids ->
                                                 navController.navigate(
-                                                    GalleryRoute.Viewer(
-                                                        mediaId = story.items.first().id,
-                                                        scopeAlbumId = story.id,
-                                                        startSlideshow = true
+                                                    GalleryRoute.CollageGif(initialIdsCsv = ids.joinToString(","))
+                                                )
+                                            },
+                                            onFavoriteSelected = {
+                                                val ids = selectedIds.toList()
+                                                val selectedItems = activeMedia.filter { it.id in selectedIds }
+                                                val targetFav = selectedItems.any { !it.isFavorite }
+                                                viewModel.toggleFavorite(ids, targetFav)
+                                                viewModel.clearSelection()
+                                            },
+                                            onMoveToAlbumSelected = {
+                                                assignAlbumTargetIds = selectedIds.toList()
+                                            },
+                                            onLockSelected = {
+                                                viewModel.moveItemsToVault(selectedIds.toList())
+                                            },
+                                            onShareSelected = {
+                                                val selectedItems = activeMedia.filter { it.id in selectedIds }
+                                                Formatters.shareMediaItems(
+                                                    context = context,
+                                                    items = selectedItems,
+                                                    stripLocation = settings.stripLocationOnShare
+                                                )
+                                                viewModel.clearSelection()
+                                            },
+                                            onDeleteSelected = {
+                                                viewModel.moveSelectedToTrash(selectedIds.toList())
+                                            }
+                                        )
+                                    }
+
+                                    HomeTab.ALBUMS -> {
+                                        AlbumsTabScreen(
+                                            albums = albumSummaries,
+                                            userAlbums = userAlbums,
+                                            showHiddenAlbums = settings.showHiddenAlbums,
+                                            sortOrder = settings.sortOrder,
+                                            onToggleShowHidden = viewModel::setShowHiddenAlbums,
+                                            onSelectSortOrder = viewModel::setSortOrder,
+                                            onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
+                                            onAlbumClick = { summary ->
+                                                navController.navigate(
+                                                    GalleryRoute.AlbumDetail(
+                                                        albumId = summary.id,
+                                                        albumName = summary.name
                                                     )
                                                 )
-                                            } else {
-                                                navController.navigate(
-                                                    GalleryRoute.AlbumDetail(story.id, story.title)
-                                                )
-                                            }
-                                        },
-                                        onMediaClick = { item ->
-                                            navController.navigate(GalleryRoute.Viewer(mediaId = item.id))
-                                        },
-                                        onOpenAlbum = { albumId, albumName ->
-                                            navController.navigate(GalleryRoute.AlbumDetail(albumId, albumName))
-                                        },
-                                        onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
-                                        onOpenPhotoMap = { navController.navigate(GalleryRoute.PhotoMap) },
-                                        onOpenCleaner = { navController.navigate(GalleryRoute.Cleaner) },
-                                        onOpenCollageGif = {
-                                            navController.navigate(GalleryRoute.CollageGif())
-                                        },
-                                        onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) }
-                                    )
-                                }
-
-                                HomeTab.MENU -> {
-                                    val extraDuplicateCount = remember(duplicateGroups) {
-                                        duplicateGroups.sumOf { (it.size - 1).coerceAtLeast(0) }
+                                            },
+                                            onCreateAlbum = viewModel::createAlbum,
+                                            onRenameAlbum = viewModel::renameAlbum,
+                                            onSetAlbumPinned = viewModel::setAlbumPinned,
+                                            onSetAlbumHidden = viewModel::setAlbumHidden,
+                                            onMergeAlbums = viewModel::mergeAlbums,
+                                            onDeleteAlbum = viewModel::deleteAlbum
+                                        )
                                     }
-                                    MenuTabScreen(
-                                        trashCount = trashedMedia.size,
-                                        lockedCount = lockedMedia.size,
-                                        favoriteCount = activeMedia.count { it.isFavorite },
-                                        videoCount = activeMedia.count { it.isVideo },
-                                        syncedCount = activeMedia.count {
-                                            it.syncState == CloudSyncState.SYNCED_ARCHIVE
-                                        },
-                                        duplicateCount = extraDuplicateCount,
-                                        blurryCount = blurryPhotos.size,
-                                        geotaggedCount = activeMedia.count { it.latitude != null && it.longitude != null },
-                                        onOpenTrash = { navController.navigate(GalleryRoute.Trash) },
-                                        onOpenVault = { navController.navigate(GalleryRoute.Vault) },
-                                        onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) },
-                                        onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
-                                        onOpenPhotoMap = { navController.navigate(GalleryRoute.PhotoMap) },
-                                        onOpenCleaner = { navController.navigate(GalleryRoute.Cleaner) },
-                                        onOpenCollageGif = { navController.navigate(GalleryRoute.CollageGif()) },
-                                        onOpenFavorites = {
-                                            navController.navigate(
-                                                GalleryRoute.AlbumDetail(
-                                                    GalleryViewModel.VIRTUAL_FAVORITES,
-                                                    "Favorit"
-                                                )
-                                            )
-                                        },
-                                        onOpenVideos = {
-                                            navController.navigate(
-                                                GalleryRoute.AlbumDetail(
-                                                    GalleryViewModel.VIRTUAL_VIDEOS,
-                                                    "Video"
-                                                )
-                                            )
-                                        },
-                                        onOpenSettings = { navController.navigate(GalleryRoute.Settings) }
-                                    )
+
+                                    HomeTab.STORIES, HomeTab.MENU -> {
+                                        StoriesTabScreen(
+                                            activeMedia = activeMedia,
+                                            stories = storyCollections,
+                                            gridColumns = settings.gridColumns,
+                                            onSetGridColumns = viewModel::setGridColumns,
+                                            onOpenStory = { story, startSlideshow ->
+                                                if (startSlideshow && story.items.isNotEmpty()) {
+                                                    navController.navigate(
+                                                        GalleryRoute.Viewer(
+                                                            mediaId = story.items.first().id,
+                                                            scopeAlbumId = story.id,
+                                                            startSlideshow = true
+                                                        )
+                                                    )
+                                                } else {
+                                                    navController.navigate(
+                                                        GalleryRoute.AlbumDetail(story.id, story.title)
+                                                    )
+                                                }
+                                            },
+                                            onMediaClick = { item ->
+                                                navController.navigate(GalleryRoute.Viewer(mediaId = item.id))
+                                            },
+                                            onOpenAlbum = { albumId, albumName ->
+                                                navController.navigate(GalleryRoute.AlbumDetail(albumId, albumName))
+                                            },
+                                            onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
+                                            onOpenPhotoMap = { navController.navigate(GalleryRoute.PhotoMap) },
+                                            onOpenCleaner = { navController.navigate(GalleryRoute.Cleaner) },
+                                            onOpenCollageGif = {
+                                                navController.navigate(GalleryRoute.CollageGif())
+                                            },
+                                            onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // Floating Capsule Navigation Bar (hides on scroll, slides active pill smoothly)
+                    if (!useRail) {
+                        val navItems = remember {
+                            HomeTab.entries.map { EditorialNavItem(it.label, it.icon, it.testTag) }
+                        }
+                        FloatingCapsuleBottomBar(
+                            items = navItems,
+                            selectedIndex = if (showMenuSheet) 3 else currentTabIndex,
+                            visible = isCapsuleVisible && selectedIds.isEmpty() && longPressedPreviewItem == null,
+                            onSelectIndex = { idx ->
+                                if (idx == 3) {
+                                    showMenuSheet = true
+                                } else {
+                                    currentTabIndex = idx
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
+            }
+
+            // Slide-up Panel "Menu" (geser dari bawah)
+            if (showMenuSheet) {
+                val extraDuplicateCount = remember(duplicateGroups) {
+                    duplicateGroups.sumOf { (it.size - 1).coerceAtLeast(0) }
+                }
+                MenuPanelBottomSheet(
+                    settings = settings,
+                    favoriteCount = activeMedia.count { it.isFavorite },
+                    videoCount = activeMedia.count { it.isVideo },
+                    hiddenOrLockedCount = lockedMedia.size + userAlbums.count { it.isHidden },
+                    trashCount = trashedMedia.size,
+                    duplicateCount = extraDuplicateCount,
+                    blurryCount = blurryPhotos.size,
+                    geotaggedCount = activeMedia.count { it.latitude != null && it.longitude != null },
+                    onDismiss = { showMenuSheet = false },
+                    onOpenFavorites = {
+                        navController.navigate(
+                            GalleryRoute.AlbumDetail(GalleryViewModel.VIRTUAL_FAVORITES, "Favorit")
+                        )
+                    },
+                    onOpenVideos = {
+                        navController.navigate(
+                            GalleryRoute.AlbumDetail(GalleryViewModel.VIRTUAL_VIDEOS, "Video")
+                        )
+                    },
+                    onOpenHiddenOrVault = { navController.navigate(GalleryRoute.Vault) },
+                    onOpenTrash = { navController.navigate(GalleryRoute.Trash) },
+                    onOpenStudioEdit = { openLatestInStudio(0) },
+                    onOpenStudioSticker = { openLatestInStudio(4) },
+                    onOpenStudioEmoji = { openLatestInStudio(4) },
+                    onOpenStudioCollage = { navController.navigate(GalleryRoute.CollageGif()) },
+                    onSelectTheme = viewModel::setThemeMode,
+                    onSelectAccentPreset = viewModel::setAccentPreset,
+                    onSelectCornerStyle = viewModel::setCornerStyle,
+                    onSelectGridColumns = viewModel::setGridColumns,
+                    onOpenPhotoMap = { navController.navigate(GalleryRoute.PhotoMap) },
+                    onOpenCleaner = { navController.navigate(GalleryRoute.Cleaner) },
+                    onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) },
+                    onConvertLatestVideoToAudio = convertLatestVideoToAudio,
+                    onOpenSettings = { navController.navigate(GalleryRoute.Settings) }
+                )
             }
         }
 
@@ -513,32 +638,41 @@ private fun OneGalleryApp(
             }
             val currentName = userAlbums.firstOrNull { it.id == route.albumId }?.name ?: route.albumName
 
-            AlbumDetailScreen(
-                albumId = route.albumId,
-                albumName = currentName,
-                items = items,
-                gridColumns = settings.gridColumns,
-                onBack = { navController.popBackStack() },
-                onMediaClick = { item ->
-                    navController.navigate(
-                        GalleryRoute.Viewer(mediaId = item.id, scopeAlbumId = route.albumId)
-                    )
-                },
-                onStartSlideshow = {
-                    items.firstOrNull()?.let { firstItem ->
-                        navController.navigate(
-                            GalleryRoute.Viewer(
-                                mediaId = firstItem.id,
-                                scopeAlbumId = route.albumId,
-                                startSlideshow = true
-                            )
-                        )
-                    }
-                },
-                onAddToThisAlbum = { launchPhotoPicker(route.albumId) },
-                onRenameAlbum = { newName -> viewModel.renameAlbum(route.albumId, newName) },
-                onDeleteAlbum = { viewModel.deleteAlbum(route.albumId) }
+            val blurRadius by animateDpAsState(
+                targetValue = if (longPressedPreviewItem != null) 18.dp else 0.dp,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "album_detail_blur"
             )
+
+            Box(modifier = Modifier.fillMaxSize().then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)) {
+                AlbumDetailScreen(
+                    albumId = route.albumId,
+                    albumName = currentName,
+                    items = items,
+                    gridColumns = settings.gridColumns,
+                    onBack = { navController.popBackStack() },
+                    onMediaClick = { item ->
+                        navController.navigate(
+                            GalleryRoute.Viewer(mediaId = item.id, scopeAlbumId = route.albumId)
+                        )
+                    },
+                    onLongPressPreview = { item -> longPressedPreviewItem = item },
+                    onStartSlideshow = {
+                        items.firstOrNull()?.let { firstItem ->
+                            navController.navigate(
+                                GalleryRoute.Viewer(
+                                    mediaId = firstItem.id,
+                                    scopeAlbumId = route.albumId,
+                                    startSlideshow = true
+                                )
+                            )
+                        }
+                    },
+                    onAddToThisAlbum = { launchPhotoPicker(route.albumId) },
+                    onRenameAlbum = { newName -> viewModel.renameAlbum(route.albumId, newName) },
+                    onDeleteAlbum = { viewModel.deleteAlbum(route.albumId) }
+                )
+            }
         }
 
         composable<GalleryRoute.Viewer> { backStackEntry ->
@@ -566,6 +700,9 @@ private fun OneGalleryApp(
                 },
                 onEditVideo = { item ->
                     navController.navigate(GalleryRoute.VideoEditor(mediaId = item.id))
+                },
+                onConvertVideoToAudio = { item ->
+                    viewModel.convertVideoToAudio(item)
                 },
                 onCaptureVideoFrame = { item, posMs ->
                     viewModel.captureVideoFrame(item, posMs)
@@ -611,6 +748,7 @@ private fun OneGalleryApp(
                 PhotoEditorScreen(
                     item = targetItem,
                     isSaving = isSavingEdit,
+                    initialTab = route.initialTab,
                     onCancel = { navController.popBackStack() },
                     onSaveCopy = { editParams ->
                         viewModel.saveEditedPhoto(targetItem, editParams) { savedItem ->
@@ -640,6 +778,7 @@ private fun OneGalleryApp(
                     primaryItem = targetItem,
                     allVideos = allVideos,
                     exportProgress = videoExportProgress,
+                    audioConvertProgress = audioConvertProgress,
                     onCancel = { navController.popBackStack() },
                     onExportVideo = { config ->
                         viewModel.exportEditedVideo(targetItem, config) { savedItem ->
@@ -648,6 +787,9 @@ private fun OneGalleryApp(
                                 launchSingleTop = true
                             }
                         }
+                    },
+                    onConvertToAudio = { trimStartMs, trimEndMs ->
+                        viewModel.convertVideoToAudio(targetItem, trimStartMs, trimEndMs)
                     }
                 )
             } else {
@@ -788,6 +930,8 @@ private fun OneGalleryApp(
                 onBack = { navController.popBackStack() },
                 onSelectTheme = viewModel::setThemeMode,
                 onToggleDynamicColor = viewModel::setDynamicColor,
+                onSelectAccentPreset = viewModel::setAccentPreset,
+                onSelectCornerStyle = viewModel::setCornerStyle,
                 onSelectGridColumns = viewModel::setGridColumns,
                 onSelectGroupingMode = viewModel::setGroupingMode,
                 onSelectSortOrder = viewModel::setSortOrder,
@@ -797,6 +941,62 @@ private fun OneGalleryApp(
                 onToggleAutoPurgeTrash = viewModel::setAutoPurgeTrash,
                 onToggleCloudCompressWebP = viewModel::setCloudCompressWebP
             )
+        }
+    }
+
+    // Long-Press Blurred Context Preview Overlay (Bagikan · Favorit · Edit · Info · Hapus)
+    LongPressBlurPreviewOverlay(
+        item = longPressedPreviewItem,
+        onDismiss = { longPressedPreviewItem = null },
+        onShare = { item ->
+            Formatters.shareMediaItems(
+                context = context,
+                items = listOf(item),
+                stripLocation = settings.stripLocationOnShare
+            )
+        },
+        onToggleFavorite = { item ->
+            viewModel.toggleFavorite(listOf(item.id), !item.isFavorite)
+        },
+        onEdit = { item ->
+            if (item.isVideo) {
+                navController.navigate(GalleryRoute.VideoEditor(mediaId = item.id))
+            } else {
+                navController.navigate(GalleryRoute.Editor(mediaId = item.id))
+            }
+        },
+        onShowInfo = { item ->
+            quickInfoItem = item
+        },
+        onDelete = { item ->
+            viewModel.moveSelectedToTrash(listOf(item.id))
+        }
+    )
+
+    // Quick Info Bottom Sheet when "Info" chosen from Long-Press Menu
+    quickInfoItem?.let { item ->
+        ModalBottomSheet(
+            onDismissRequest = { quickInfoItem = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Informasi Media", style = MaterialTheme.typography.titleLarge)
+                QuickInfoRow("Nama Berkas", item.displayName)
+                QuickInfoRow("Format", "${item.mediaFormat.badgeLabel} (${item.mimeType})")
+                QuickInfoRow("Ukuran", Formatters.formatFileSize(item.sizeBytes))
+                if (item.width > 0 && item.height > 0) {
+                    QuickInfoRow("Resolusi", "${item.width} x ${item.height}")
+                }
+                QuickInfoRow("Tanggal", Formatters.formatDateTime(item.dateTakenMs))
+                item.cameraModel?.let { QuickInfoRow("Kamera", it) }
+                item.locationLabel?.let { QuickInfoRow("Lokasi GPS", it) }
+            }
         }
     }
 
@@ -834,6 +1034,240 @@ private fun OneGalleryApp(
                 viewModel.createAlbum(name)
                 showQuickCreateAlbum = false
             }
+        )
+    }
+
+    audioConvertProgress?.let { progress ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 72.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Audiotrack,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Mengekstrak Audio (.m4a)...",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "${(progress * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+
+    convertedAudioResult?.let { audioResult ->
+        ConvertedAudioReadyDialog(
+            audioResult = audioResult,
+            onDismiss = viewModel::dismissConvertedAudioResult,
+            onSaveToDevice = {
+                saveConvertedAudioLauncher.launch(audioResult.displayName)
+            },
+            onShare = {
+                Formatters.shareAudioFile(
+                    context = context,
+                    audioUri = audioResult.uri,
+                    title = "Bagikan ${audioResult.displayName}"
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun ConvertedAudioReadyDialog(
+    audioResult: AudioExportResult,
+    onDismiss: () -> Unit,
+    onSaveToDevice: () -> Unit,
+    onShare: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isPlaying by remember { mutableStateOf(false) }
+
+    val audioPlayer = remember(audioResult.uri) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(audioResult.uri))
+            repeatMode = Player.REPEAT_MODE_OFF
+            prepare()
+        }
+    }
+
+    DisposableEffect(audioPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    isPlaying = false
+                    audioPlayer.seekTo(0L)
+                    audioPlayer.pause()
+                }
+            }
+        }
+        audioPlayer.addListener(listener)
+        onDispose {
+            audioPlayer.removeListener(listener)
+            audioPlayer.release()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, audioPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                audioPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Audiotrack,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Audio Siap (.m4a)")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (isPlaying) audioPlayer.pause() else audioPlayer.play()
+                            },
+                            modifier = Modifier.testTag("audio_preview_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Jeda audio" else "Putar audio"
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = audioResult.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${Formatters.formatDuration(audioResult.durationMs)} · ${Formatters.formatFileSize(audioResult.sizeBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Track audio AAC diekstrak langsung dari video tanpa menurunkan kejernihan suara.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSaveToDevice,
+                modifier = Modifier.testTag("save_audio_m4a_button")
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Simpan .m4a")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onShare,
+                    modifier = Modifier.testTag("share_audio_m4a_button")
+                ) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Bagikan")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Tutup")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun QuickInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.38f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(0.62f)
         )
     }
 }

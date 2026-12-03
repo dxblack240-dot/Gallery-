@@ -20,6 +20,14 @@ object GalleryImageLoader {
         }
     }
 
+    fun trimMemory(context: Context, level: Int) {
+        cachedLoader?.memoryCache?.trimMemory(level)
+    }
+
+    fun clearMemoryCache(context: Context) {
+        cachedLoader?.memoryCache?.clear()
+    }
+
     private fun buildLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(context)
             .components {
@@ -31,15 +39,17 @@ object GalleryImageLoader {
                 add(SvgDecoder.Factory())
                 add(VideoFrameDecoder.Factory())
             }
+            .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.10)
+                    .weakReferencesEnabled(false)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("coil_media_cache"))
-                    .maxSizePercent(0.05)
+                    .maxSizeBytes(35L * 1024L * 1024L)
                     .build()
             }
             .crossfade(true)

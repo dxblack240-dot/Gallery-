@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.data.media.PhotoAutoEnhancer
+import com.example.data.media.PhotoFilterPreset
+import com.example.data.media.VideoFilterMode
 import com.example.data.model.MediaFormat
 import com.example.ui.util.Formatters
 import org.junit.Assert.assertEquals
@@ -8,6 +11,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
+
+    private fun argb(r: Int, g: Int, b: Int): Int =
+        (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+
     @Test
     fun mediaFormat_detectsAllSupportedFormats() {
         assertEquals(MediaFormat.HEIC, MediaFormat.fromMimeAndName("image/heic", "IMG_01.heic"))
@@ -32,4 +39,56 @@ class ExampleUnitTest {
         assertEquals("512 B", Formatters.formatFileSize(512L))
         assertEquals("2.0 MB", Formatters.formatFileSize(2L * 1024L * 1024L))
     }
+
+    @Test
+    fun photoAutoEnhancer_darkAndBlurry_brightensWithDenoiseAndHighlightProtection() {
+        val w = 24
+        val h = 24
+        // Dark, low-contrast blurry gradient with a soft blurred warm lamp glow
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            val dx = x - 19
+            val dy = y - 4
+            val distSq = dx * dx + dy * dy
+            val glow = kotlin.math.max(0, 180 - distSq * 18)
+            val base = 24 + (x + y) / 2
+            val r = (base + glow).coerceAtMost(240)
+            val g = (base + 2 + (glow * 0.92f).toInt()).coerceAtMost(235)
+            val b = (base + 4 + (glow * 0.78f).toInt()).coerceAtMost(220)
+            argb(r, g, b)
+        }
+        val metrics = PhotoAutoEnhancer.analyzePixelsMetrics(pixels, w, h)
+        assertTrue(metrics.meanLum < 70f)
+        assertTrue(metrics.laplacianRms < 30f)
+
+        val plan = PhotoAutoEnhancer.computePlan(metrics)
+        assertTrue("Expected positive brightness lift", plan.brightness > 0.08f)
+        assertTrue("Expected anti-bintik denoise > 0.2", plan.denoiseStrength >= 0.22f)
+        assertTrue("Expected highlight protection enabled", plan.highlightProtection >= 0.45f)
+        assertTrue("Expected sharpness boost for blurry frame", plan.sharpness > 0.25f)
+    }
+
+    @Test
+    fun photoAutoEnhancer_overexposedImage_reducesHighlightsSafely() {
+        val w = 24
+        val h = 24
+        val pixels = IntArray(w * h) { idx ->
+            val mod = (idx % 5) * 2
+            argb(240 + mod, 238 + mod, 232 + mod)
+        }
+        val metrics = PhotoAutoEnhancer.analyzePixelsMetrics(pixels, w, h)
+        val plan = PhotoAutoEnhancer.computePlan(metrics)
+
+        assertTrue("Expected negative brightness/exposure adjustment", plan.brightness < 0f)
+        assertTrue("Expected negative highlights roll-off", plan.highlights <= -0.2f)
+        assertTrue("Expected strong highlight protection", plan.highlightProtection >= 0.8f)
+    }
+
+    @Test
+    fun expandedFilterCatalogs_containAddedPresets() {
+        assertEquals(16, PhotoFilterPreset.entries.size)
+        assertEquals(10, VideoFilterMode.entries.size)
+    }
 }
+

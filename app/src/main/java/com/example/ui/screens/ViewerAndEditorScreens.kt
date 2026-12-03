@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
@@ -96,6 +97,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -122,6 +126,7 @@ fun MediaViewerScreen(
     onToggleFavorite: (MediaItemEntity) -> Unit,
     onEditPhoto: (MediaItemEntity) -> Unit,
     onEditVideo: (MediaItemEntity) -> Unit,
+    onConvertVideoToAudio: (MediaItemEntity) -> Unit = {},
     onCaptureVideoFrame: (MediaItemEntity, Long) -> Unit,
     onRevertToOriginal: (MediaItemEntity) -> Unit,
     onUpdateTags: (MediaItemEntity, String) -> Unit,
@@ -353,6 +358,15 @@ fun MediaViewerScreen(
                                     onShare(currentItem, true)
                                 }
                             )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Konversi Video ke Audio (.m4a)") },
+                                leadingIcon = { Icon(Icons.Filled.AudioFile, null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onConvertVideoToAudio(currentItem)
+                                }
+                            )
                         }
                         if (currentItem.originalSourceUri != null) {
                             DropdownMenuItem(
@@ -553,6 +567,7 @@ private fun MotionPhotoPlaybackPage(
     if (motionVideoUri == null) {
         ZoomableImagePage(uriString = fallbackUri, displayName = item.displayName, onTap = onTap)
     } else {
+        val lifecycleOwner = LocalLifecycleOwner.current
         val exoPlayer = remember(motionVideoUri) {
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(motionVideoUri!!))
@@ -561,8 +576,17 @@ private fun MotionPhotoPlaybackPage(
                 repeatMode = Player.REPEAT_MODE_ONE
             }
         }
-        DisposableEffect(exoPlayer) {
-            onDispose { exoPlayer.release() }
+        DisposableEffect(lifecycleOwner, exoPlayer) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    exoPlayer.pause()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                exoPlayer.release()
+            }
         }
         Box(modifier = Modifier.fillMaxSize().clickable(onClick = onTap)) {
             AndroidView(
@@ -702,6 +726,7 @@ private fun VideoViewerPage(
     onCaptureFrame: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val exoPlayer = remember(uriString) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
@@ -737,8 +762,18 @@ private fun VideoViewerPage(
         }
     }
 
-    DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer.release() }
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                isPlaying = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            exoPlayer.release()
+        }
     }
 
     Box(

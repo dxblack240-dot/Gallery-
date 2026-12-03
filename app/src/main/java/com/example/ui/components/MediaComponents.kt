@@ -1,8 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,6 +82,7 @@ import com.example.data.model.AlbumEntity
 import com.example.data.model.CloudSyncState
 import com.example.data.model.MediaFormat
 import com.example.data.model.MediaItemEntity
+import com.example.ui.theme.LocalEditorialCornerDp
 import com.example.ui.util.Formatters
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -96,13 +98,16 @@ fun MediaThumbnailTile(
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val cornerDp = LocalEditorialCornerDp.current
+    val tileShape = RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp))
     val scale by animateFloatAsState(
-        targetValue = if (isSelected) 0.88f else 1f,
-        animationSpec = spring(),
+        targetValue = if (isSelected) 0.90f else 1f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "tile_scale"
     )
     val borderColor by animateColorAsState(
         targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "tile_border"
     )
 
@@ -111,7 +116,7 @@ fun MediaThumbnailTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(tileShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickable(
                 onClick = onClick,
@@ -122,6 +127,8 @@ fun MediaThumbnailTile(
         val request = remember(effectiveUri, item.isVideo) {
             ImageRequest.Builder(context)
                 .data(effectiveUri)
+                .size(360)
+                .allowRgb565(true)
                 .apply {
                     if (item.isVideo) videoFrameMillis(800)
                 }
@@ -139,7 +146,7 @@ fun MediaThumbnailTile(
                 .scale(scale)
                 .then(
                     if (isSelected) {
-                        Modifier.border(2.5.dp, borderColor, RoundedCornerShape(4.dp))
+                        Modifier.border(2.5.dp, borderColor, tileShape)
                     } else Modifier
                 )
         )
@@ -392,8 +399,9 @@ fun EmptyGalleryStateCard(
     onOpenCloudSync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cornerDp = LocalEditorialCornerDp.current
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(cornerDp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = modifier

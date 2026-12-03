@@ -10,76 +10,94 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-private val OneUiDarkColorScheme = darkColorScheme(
-    primary = OneUiBlueDark,
-    onPrimary = Color(0xFF001C3A),
-    primaryContainer = OneUiBlueContainerDark,
-    onPrimaryContainer = Color(0xFFD6E9FF),
-    secondary = GalleryCoralDark,
-    onSecondary = Color(0xFF440011),
-    secondaryContainer = GalleryCoralContainerDark,
-    onSecondaryContainer = Color(0xFFFFD9E0),
-    tertiary = CloudEmeraldDark,
-    onTertiary = Color(0xFF002916),
-    tertiaryContainer = CloudEmeraldContainerDark,
-    onTertiaryContainer = Color(0xFFB7F7D8),
-    background = OneUiDarkBackground,
-    onBackground = OneUiDarkOnBackground,
-    surface = OneUiDarkSurface,
-    onSurface = OneUiDarkOnSurface,
-    surfaceVariant = OneUiDarkSurfaceVariant,
-    onSurfaceVariant = OneUiDarkOnSurfaceVariant,
-    outline = OneUiDarkOutline,
-    outlineVariant = OneUiDarkOutlineVariant,
-    error = DangerRedDark,
-    onError = Color(0xFF3E0003)
-)
-
-private val OneUiLightColorScheme = lightColorScheme(
-    primary = OneUiBlue,
-    onPrimary = Color.White,
-    primaryContainer = OneUiBlueContainerLight,
-    onPrimaryContainer = Color(0xFF002752),
-    secondary = GalleryCoral,
-    onSecondary = Color.White,
-    secondaryContainer = GalleryCoralContainerLight,
-    onSecondaryContainer = Color(0xFF470011),
-    tertiary = CloudEmerald,
-    onTertiary = Color.White,
-    tertiaryContainer = CloudEmeraldContainerLight,
-    onTertiaryContainer = Color(0xFF002E18),
-    background = OneUiLightBackground,
-    onBackground = OneUiLightOnBackground,
-    surface = OneUiLightSurface,
-    onSurface = OneUiLightOnSurface,
-    surfaceVariant = OneUiLightSurfaceVariant,
-    onSurfaceVariant = OneUiLightOnSurfaceVariant,
-    outline = OneUiLightOutline,
-    outlineVariant = OneUiLightOutlineVariant,
-    error = DangerRed,
-    onError = Color.White
-)
-
-val OneUiShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
-)
-
-enum class AppThemeMode {
-    SYSTEM, LIGHT, DARK
+enum class AppThemeMode(val label: String) {
+    DARK("Gelap"),
+    LIGHT("Terang"),
+    SYSTEM("Sistem")
 }
+
+enum class AccentPreset(val label: String, val color: Color) {
+    CHAMPAGNE_GOLD("Emas", ChampagneGold),
+    IVORY_PEARL("Gading", AccentPearl),
+    ROSE_QUARTZ("Mawar", AccentRoseQuartz),
+    SAGE_EMERALD("Zamrud", AccentSageEmerald)
+}
+
+enum class CornerStyle(val label: String, val radiusDp: Dp) {
+    ROUNDED_24("24 dp", 24.dp),
+    SOFT_14("14 dp", 14.dp),
+    SHARP_4("4 dp", 4.dp)
+}
+
+val LocalEditorialCornerDp = compositionLocalOf { 24.dp }
+
+private fun buildDarkColorScheme(accent: Color) = darkColorScheme(
+    primary = accent,
+    onPrimary = CharcoalBlack,
+    primaryContainer = accent.copy(alpha = 0.22f),
+    onPrimaryContainer = IvoryWhite,
+    secondary = accent,
+    onSecondary = CharcoalBlack,
+    secondaryContainer = CharcoalSurfaceVariant,
+    onSecondaryContainer = IvoryWhite,
+    tertiary = accent,
+    onTertiary = CharcoalBlack,
+    tertiaryContainer = CharcoalSurfaceVariant,
+    onTertiaryContainer = IvoryWhite,
+    background = CharcoalBlack,
+    onBackground = IvoryText,
+    surface = CharcoalSurface,
+    onSurface = IvoryText,
+    surfaceVariant = CharcoalSurfaceVariant,
+    onSurfaceVariant = IvoryTextSecondary,
+    outline = CharcoalOutline,
+    outlineVariant = CharcoalOutlineVariant,
+    error = DeleteCrimsonDark,
+    onError = Color.White,
+    errorContainer = DeleteCrimsonDark.copy(alpha = 0.18f),
+    onErrorContainer = DeleteCrimsonDark
+)
+
+private fun buildLightColorScheme(accent: Color) = lightColorScheme(
+    primary = accent,
+    onPrimary = CharcoalBlack,
+    primaryContainer = accent.copy(alpha = 0.22f),
+    onPrimaryContainer = CharcoalText,
+    secondary = accent,
+    onSecondary = CharcoalBlack,
+    secondaryContainer = IvorySurfaceVariant,
+    onSecondaryContainer = CharcoalText,
+    tertiary = accent,
+    onTertiary = CharcoalBlack,
+    tertiaryContainer = IvorySurfaceVariant,
+    onTertiaryContainer = CharcoalText,
+    background = IvoryWhite,
+    onBackground = CharcoalText,
+    surface = IvoryCardSurface,
+    onSurface = CharcoalText,
+    surfaceVariant = IvorySurfaceVariant,
+    onSurfaceVariant = CharcoalTextSecondary,
+    outline = IvoryOutline,
+    outlineVariant = IvoryOutlineVariant,
+    error = DeleteCrimson,
+    onError = Color.White,
+    errorContainer = DeleteCrimson.copy(alpha = 0.14f),
+    onErrorContainer = DeleteCrimson
+)
 
 @Composable
 fun OneGalleryTheme(
-    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    themeMode: AppThemeMode = AppThemeMode.DARK,
     dynamicColor: Boolean = false,
+    accentPreset: AccentPreset = AccentPreset.CHAMPAGNE_GOLD,
+    cornerStyle: CornerStyle = CornerStyle.ROUNDED_24,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -93,14 +111,25 @@ fun OneGalleryTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> OneUiDarkColorScheme
-        else -> OneUiLightColorScheme
+        darkTheme -> buildDarkColorScheme(accentPreset.color)
+        else -> buildLightColorScheme(accentPreset.color)
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = OneUiShapes,
-        content = content
+    val cardRadius = cornerStyle.radiusDp
+    val shapes = Shapes(
+        extraSmall = RoundedCornerShape((cardRadius * 0.35f).coerceAtLeast(2.dp)),
+        small = RoundedCornerShape((cardRadius * 0.6f).coerceAtLeast(4.dp)),
+        medium = RoundedCornerShape(cardRadius),
+        large = RoundedCornerShape(cardRadius),
+        extraLarge = RoundedCornerShape((cardRadius + 4.dp).coerceAtMost(28.dp))
     )
+
+    CompositionLocalProvider(LocalEditorialCornerDp provides cardRadius) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = shapes,
+            content = content
+        )
+    }
 }

@@ -3,6 +3,9 @@
     <files-path
         name="gallery_media"
         path="gallery_media/" />
+    <files-path
+        name="converted_audio"
+        path="converted_audio/" />
     <cache-path
         name="camera_cache"
         path="camera_cache/" />

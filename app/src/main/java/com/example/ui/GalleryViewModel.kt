@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.media.AudioExportResult
 import com.example.data.media.CollageLayoutMode
 import com.example.data.media.MediaAnalyzerEngine
 import com.example.data.media.PhotoEditParams
@@ -16,7 +17,9 @@ import com.example.data.model.SyncLogEntity
 import com.example.data.model.TimelineGroupingMode
 import com.example.data.prefs.GallerySettings
 import com.example.data.repo.GalleryRepository
+import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.CornerStyle
 import com.example.ui.util.Formatters
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,22 +68,22 @@ class GalleryViewModel(
 ) : ViewModel() {
 
     val activeMedia: StateFlow<List<MediaItemEntity>> = repository.activeMedia
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val trashedMedia: StateFlow<List<MediaItemEntity>> = repository.trashedMedia
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val lockedMedia: StateFlow<List<MediaItemEntity>> = repository.lockedMedia
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val userAlbums: StateFlow<List<AlbumEntity>> = repository.albums
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val syncLogs: StateFlow<List<SyncLogEntity>> = repository.syncLogs
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val settings: StateFlow<GallerySettings> = repository.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GallerySettings())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), GallerySettings())
 
     private val _selectedFilter = MutableStateFlow(GalleryFilterChip.ALL)
     val selectedFilter: StateFlow<GalleryFilterChip> = _selectedFilter.asStateFlow()
@@ -106,6 +109,12 @@ class GalleryViewModel(
     private val _videoExportProgress = MutableStateFlow<Float?>(null)
     val videoExportProgress: StateFlow<Float?> = _videoExportProgress.asStateFlow()
 
+    private val _audioConvertProgress = MutableStateFlow<Float?>(null)
+    val audioConvertProgress: StateFlow<Float?> = _audioConvertProgress.asStateFlow()
+
+    private val _convertedAudioResult = MutableStateFlow<AudioExportResult?>(null)
+    val convertedAudioResult: StateFlow<AudioExportResult?> = _convertedAudioResult.asStateFlow()
+
     private val _aiScanProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val aiScanProgress: StateFlow<Pair<Int, Int>?> = _aiScanProgress.asStateFlow()
 
@@ -120,7 +129,7 @@ class GalleryViewModel(
         val hiddenIds = albums.filter { it.isHidden }.map { it.id }.toSet()
         val unhidden = if (prefs.showHiddenAlbums) media else media.filter { it.albumId !in hiddenIds }
         sortMediaList(unhidden, prefs.sortOrder)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val filteredTimelineSections: StateFlow<List<TimelineSection>> = combine(
         visibleActiveMedia,
@@ -131,7 +140,7 @@ class GalleryViewModel(
         val filtered = filterAndSearchMedia(items, filter, query)
         filtered.groupBy { Formatters.formatTimelineHeader(it.dateTakenMs, prefs.groupingMode) }
             .map { (header, groupItems) -> TimelineSection(header = header, items = groupItems) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val albumSummaries: StateFlow<List<AlbumSummary>> = combine(
         userAlbums,
@@ -194,22 +203,22 @@ class GalleryViewModel(
                 )
             }
         smart + custom
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val storyCollections: StateFlow<List<StoryCollection>> = combine(
         visibleActiveMedia,
         userAlbums
     ) { media, _ ->
         buildStories(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val duplicateGroups: StateFlow<List<List<MediaItemEntity>>> = combine(activeMedia) { (media) ->
         MediaAnalyzerEngine.findDuplicateGroups(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val blurryPhotos: StateFlow<List<MediaItemEntity>> = combine(activeMedia) { (media) ->
         MediaAnalyzerEngine.findBlurryPhotos(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     init {
         viewModelScope.launch {
@@ -255,8 +264,11 @@ class GalleryViewModel(
             repository.importMediaUris(uris, takePersistablePermission, copyToAppStorage, albumId)
                 .onSuccess { imported ->
                     _messages.tryEmit("${imported.size} media berhasil ditambahkan ke galeri")
-                    // Background ML Kit indexing (faces, objects, OCR) for newly imported items
-                    repository.analyzeItems(imported)
+                    // Background ML Kit indexing (faces, objects, OCR) capped per import batch to preserve low background RAM
+                    val batch = imported.take(6)
+                    if (batch.isNotEmpty()) {
+                        repository.analyzeItems(batch)
+                    }
                 }
                 .onFailure { err ->
                     _messages.tryEmit(err.localizedMessage ?: "Gagal mengimpor media")
@@ -465,6 +477,39 @@ class GalleryViewModel(
         }
     }
 
+    fun convertVideoToAudio(
+        videoItem: MediaItemEntity,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null
+    ) {
+        if (_audioConvertProgress.value != null) return
+        viewModelScope.launch {
+            _audioConvertProgress.value = 0f
+            repository.convertVideoToAudio(videoItem, trimStartMs, trimEndMs) { progress ->
+                _audioConvertProgress.value = progress
+            }.onSuccess { audio ->
+                _audioConvertProgress.value = null
+                _convertedAudioResult.value = audio
+                _messages.tryEmit("Audio berhasil diekstrak: ${audio.displayName}")
+            }.onFailure { err ->
+                _audioConvertProgress.value = null
+                _messages.tryEmit(err.localizedMessage ?: "Gagal mengonversi video ke audio")
+            }
+        }
+    }
+
+    fun exportAudioToDocumentUri(audioResult: AudioExportResult, targetUri: Uri) {
+        viewModelScope.launch {
+            repository.exportAudioToDocumentUri(audioResult.uri, targetUri)
+                .onSuccess { _messages.tryEmit("File audio (.m4a) berhasil disimpan ke perangkat") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Gagal menyimpan file audio") }
+        }
+    }
+
+    fun dismissConvertedAudioResult() {
+        _convertedAudioResult.value = null
+    }
+
     fun createCollageOrStitch(
         items: List<MediaItemEntity>,
         layoutMode: CollageLayoutMode,
@@ -600,9 +645,11 @@ class GalleryViewModel(
         repository.clearVaultTempCache()
     }
 
-    // Settings
+    // Settings & Personalization
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { repository.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }
+    fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { repository.setAccentPreset(preset) }
+    fun setCornerStyle(style: CornerStyle) = viewModelScope.launch { repository.setCornerStyle(style) }
     fun setGridColumns(columns: Int) = viewModelScope.launch { repository.setGridColumns(columns) }
     fun setGroupingMode(mode: TimelineGroupingMode) = viewModelScope.launch { repository.setGroupingMode(mode) }
     fun setSortOrder(order: GallerySortOrder) = viewModelScope.launch { repository.setSortOrder(order) }

@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.GallerySortOrder
 import com.example.data.model.TimelineGroupingMode
+import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.CornerStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -21,9 +23,11 @@ import java.security.SecureRandom
 private val Context.galleryDataStore: DataStore<Preferences> by preferencesDataStore(name = "one_gallery_prefs")
 
 data class GallerySettings(
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val dynamicColor: Boolean = false,
-    val gridColumns: Int = 4,
+    val accentPreset: AccentPreset = AccentPreset.CHAMPAGNE_GOLD,
+    val cornerStyle: CornerStyle = CornerStyle.ROUNDED_24,
+    val gridColumns: Int = 3,
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.DAY,
     val sortOrder: GallerySortOrder = GallerySortOrder.DATE_DESC,
     val hasVaultPin: Boolean = false,
@@ -39,6 +43,8 @@ class GalleryPreferences(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val CORNER_STYLE = stringPreferencesKey("corner_style")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val GROUPING_MODE = stringPreferencesKey("grouping_mode")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -55,7 +61,15 @@ class GalleryPreferences(private val context: Context) {
     val settingsFlow: Flow<GallerySettings> = context.galleryDataStore.data.map { prefs ->
         val themeMode = AppThemeMode.entries.firstOrNull {
             it.name == prefs[Keys.THEME_MODE]
-        } ?: AppThemeMode.SYSTEM
+        } ?: AppThemeMode.DARK
+
+        val accentPreset = AccentPreset.entries.firstOrNull {
+            it.name == prefs[Keys.ACCENT_PRESET]
+        } ?: AccentPreset.CHAMPAGNE_GOLD
+
+        val cornerStyle = CornerStyle.entries.firstOrNull {
+            it.name == prefs[Keys.CORNER_STYLE]
+        } ?: CornerStyle.ROUNDED_24
 
         val groupingMode = TimelineGroupingMode.entries.firstOrNull {
             it.name == prefs[Keys.GROUPING_MODE]
@@ -68,7 +82,9 @@ class GalleryPreferences(private val context: Context) {
         GallerySettings(
             themeMode = themeMode,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
-            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 4).coerceIn(2, 6),
+            accentPreset = accentPreset,
+            cornerStyle = cornerStyle,
+            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 3).coerceIn(2, 6),
             groupingMode = groupingMode,
             sortOrder = sortOrder,
             hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
@@ -87,6 +103,14 @@ class GalleryPreferences(private val context: Context) {
 
     suspend fun setDynamicColor(enabled: Boolean) {
         context.galleryDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setAccentPreset(preset: AccentPreset) {
+        context.galleryDataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
+    }
+
+    suspend fun setCornerStyle(style: CornerStyle) {
+        context.galleryDataStore.edit { it[Keys.CORNER_STYLE] = style.name }
     }
 
     suspend fun setGridColumns(columns: Int) {

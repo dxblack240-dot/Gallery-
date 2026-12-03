@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GifBox
@@ -51,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -84,6 +86,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -105,10 +110,13 @@ fun VideoEditorScreen(
     primaryItem: MediaItemEntity,
     allVideos: List<MediaItemEntity>,
     exportProgress: Float?,
+    audioConvertProgress: Float? = null,
     onCancel: () -> Unit,
-    onExportVideo: (VideoEditConfig) -> Unit
+    onExportVideo: (VideoEditConfig) -> Unit,
+    onConvertToAudio: (trimStartMs: Long, trimEndMs: Long?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val totalDurationMs = primaryItem.durationMs.coerceAtLeast(1000L)
 
     var trimRange by remember { mutableStateOf(0f..totalDurationMs.toFloat()) }
@@ -117,6 +125,7 @@ fun VideoEditorScreen(
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var brightness by remember { mutableFloatStateOf(0f) }
     var contrast by remember { mutableFloatStateOf(0f) }
+    var sharpness by remember { mutableFloatStateOf(0f) }
     var filterMode by remember { mutableStateOf(VideoFilterMode.NONE) }
     var compression by remember { mutableStateOf(VideoCompressionPreset.ORIGINAL) }
     val mergeClipIds = remember { mutableStateListOf(primaryItem.id) }
@@ -136,11 +145,21 @@ fun VideoEditorScreen(
         exoPlayer.volume = if (muteAudio) 0f else 1f
     }
 
-    DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer.release() }
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                isPlaying = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            exoPlayer.release()
+        }
     }
 
-    val isExporting = exportProgress != null
+    val isExporting = exportProgress != null || audioConvertProgress != null
 
     Column(
         modifier = Modifier
@@ -174,6 +193,7 @@ fun VideoEditorScreen(
                             rotationDegrees = rotationDegrees,
                             brightness = brightness,
                             contrast = contrast,
+                            sharpness = sharpness,
                             filterMode = filterMode,
                             compression = compression,
                             mergeUris = mergeUris
@@ -194,13 +214,14 @@ fun VideoEditorScreen(
                     Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isExporting) "${((exportProgress ?: 0f) * 100).toInt()}%" else "Ekspor")
+                val activePct = exportProgress ?: audioConvertProgress
+                Text(if (isExporting) "${((activePct ?: 0f) * 100).toInt()}%" else "Ekspor")
             }
         }
 
         if (isExporting) {
             LinearProgressIndicator(
-                progress = { exportProgress ?: 0f },
+                progress = { exportProgress ?: audioConvertProgress ?: 0f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -350,7 +371,7 @@ fun VideoEditorScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cerah", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.width(68.dp))
+                    Text("Cerah", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.width(86.dp))
                     Slider(
                         value = brightness,
                         onValueChange = { brightness = it },
@@ -359,13 +380,48 @@ fun VideoEditorScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Kontras", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.width(68.dp))
+                    Text("Kontras", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.width(86.dp))
                     Slider(
                         value = contrast,
                         onValueChange = { contrast = it },
                         valueRange = -0.35f..0.45f,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pertajam ${(sharpness * 100).roundToInt()}%", color = Color.White.copy(alpha = 0.8f), modifier = Modifier.width(86.dp))
+                    Slider(
+                        value = sharpness,
+                        onValueChange = { sharpness = it },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (sharpness > 0.02f || filterMode != VideoFilterMode.NONE) {
+                    Text(
+                        text = "Efek pertajam & filter diterapkan pada berkas video saat Ekspor.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFC8A97E)
+                    )
+                }
+
+                // Konversi Video ke Audio (.m4a)
+                OutlinedButton(
+                    onClick = {
+                        onConvertToAudio(
+                            trimRange.start.toLong(),
+                            trimRange.endInclusive.toLong()
+                        )
+                    },
+                    enabled = !isExporting,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("video_to_audio_btn")
+                ) {
+                    Icon(Icons.Filled.AudioFile, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Konversi Video ke Audio (.m4a)")
                 }
 
                 // Compression

@@ -9,6 +9,7 @@ import com.example.data.cloud.CloudRestoreSummary
 import com.example.data.cloud.EncryptedCloudBackupEngine
 import com.example.data.cloud.VaultCryptoEngine
 import com.example.data.local.GalleryDao
+import com.example.data.media.AudioExportResult
 import com.example.data.media.CollageAndGifEngine
 import com.example.data.media.CollageLayoutMode
 import com.example.data.media.MediaAnalyzerEngine
@@ -198,6 +199,33 @@ class GalleryRepository(
             dao.insertSingleMedia(inspected)
             inspected
         }
+    }
+
+    suspend fun convertVideoToAudio(
+        videoItem: MediaItemEntity,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null,
+        onProgress: (Float) -> Unit
+    ): Result<AudioExportResult> {
+        return VideoEditorEngine.convertVideoToAudio(
+            context = context,
+            videoUri = Uri.parse(videoItem.uriString),
+            baseName = videoItem.displayName,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun exportAudioToDocumentUri(
+        sourceAudioUri: Uri,
+        targetDocumentUri: Uri
+    ): Result<Unit> {
+        return VideoEditorEngine.copyAudioToDocumentUri(
+            context = context,
+            sourceAudioUri = sourceAudioUri,
+            targetDocumentUri = targetDocumentUri
+        )
     }
 
     suspend fun createCollageOrStitch(
@@ -498,6 +526,8 @@ class GalleryRepository(
     // Preferences
     suspend fun setThemeMode(mode: AppThemeMode) = prefs.setThemeMode(mode)
     suspend fun setDynamicColor(enabled: Boolean) = prefs.setDynamicColor(enabled)
+    suspend fun setAccentPreset(preset: com.example.ui.theme.AccentPreset) = prefs.setAccentPreset(preset)
+    suspend fun setCornerStyle(style: com.example.ui.theme.CornerStyle) = prefs.setCornerStyle(style)
     suspend fun setGridColumns(cols: Int) = prefs.setGridColumns(cols)
     suspend fun setGroupingMode(mode: TimelineGroupingMode) = prefs.setGroupingMode(mode)
     suspend fun setSortOrder(order: GallerySortOrder) = prefs.setSortOrder(order)

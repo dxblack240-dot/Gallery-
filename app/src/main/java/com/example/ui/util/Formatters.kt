@@ -178,4 +178,17 @@ object Formatters {
         val photoFile = File(cacheDir, "CAM_${System.currentTimeMillis()}.jpg")
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
     }
+
+    fun shareAudioFile(context: Context, audioUri: Uri, title: String = "Bagikan Audio (.m4a)") {
+        val shareUri = toShareableUri(context, audioUri) ?: return
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/mp4"
+            putExtra(Intent.EXTRA_STREAM, shareUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
 }
