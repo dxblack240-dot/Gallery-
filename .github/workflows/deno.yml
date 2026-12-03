@@ -40,3 +40,9 @@ jobs:
 
       - name: Run tests
         run: deno test -A
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: '**/build/outputs/apk/**/*.apk'
+          if-no-files-found: error
