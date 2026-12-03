@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "CloudAlbum": {
+      "title": "CloudAlbum",
+      "description": "User-owned cloud-synced gallery album metadata",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Album title (1 to 60 characters)"
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether album is pinned"
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Synced item count in album"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "name", "pinned", "itemCount", "createdAt", "updatedAt"]
+    },
+    "CloudMediaItem": {
+      "title": "CloudMediaItem",
+      "description": "User-owned cloud-synced media metadata, SHA-256 fingerprint, EXIF summary, and compact WebP preview",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Original filename (1 to 180 characters)"
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type (e.g. image/webp, video/mp4)"
+        },
+        "formatName": {
+          "type": "string",
+          "description": "MediaFormat enum name"
+        },
+        "video": {
+          "type": "boolean",
+          "description": "True if media item is video"
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "True if marked favorite"
+        },
+        "trashed": {
+          "type": "boolean",
+          "description": "True if soft-deleted to trash"
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "True if inside locked vault"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes"
+        },
+        "width": {
+          "type": "integer",
+          "description": "Media pixel width"
+        },
+        "height": {
+          "type": "integer",
+          "description": "Media pixel height"
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Video duration in milliseconds"
+        },
+        "dateTakenMs": {
+          "type": "integer",
+          "description": "Original capture epoch milliseconds"
+        },
+        "sha256Hash": {
+          "type": "string",
+          "description": "SHA-256 content checksum for deduplication"
+        },
+        "albumId": {
+          "type": "string",
+          "description": "Optional custom album ID"
+        },
+        "cameraModel": {
+          "type": "string",
+          "description": "Optional EXIF camera model"
+        },
+        "exposureInfo": {
+          "type": "string",
+          "description": "Optional EXIF exposure summary"
+        },
+        "locationLabel": {
+          "type": "string",
+          "description": "Optional EXIF GPS coordinate string"
+        },
+        "previewBase64": {
+          "type": "string",
+          "description": "Optional compact WebP thumbnail preview encoded in Base64"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "mimeType",
+        "formatName",
+        "video",
+        "favorite",
+        "trashed",
+        "locked",
+        "sizeBytes",
+        "width",
+        "height",
+        "durationMs",
+        "dateTakenMs",
+        "sha256Hash",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/albums/{albumId}": {
+      "schema": {
+        "$ref": "#/entities/CloudAlbum"
+      },
+      "description": "User-scoped cloud-synced custom albums"
+    },
+    "/users/{userId}/media/{mediaId}": {
+      "schema": {
+        "$ref": "#/entities/CloudMediaItem"
+      },
+      "description": "User-scoped cloud-synced media metadata and compact WebP previews"
+    }
+  }
+}

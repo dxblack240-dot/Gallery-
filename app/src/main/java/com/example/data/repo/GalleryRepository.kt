@@ -146,6 +146,41 @@ class GalleryRepository(
         dao.deleteAlbum(albumId)
     }
 
+    suspend fun markItemsCloudSynced(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        dao.updateCloudSyncState(
+            ids = ids,
+            syncState = CloudSyncState.SYNCED_ARCHIVE.name,
+            syncedAtMs = now
+        )
+        prefs.updateLastCloudBackup(now)
+    }
+
+    suspend fun recordCloudSyncLog(
+        archiveName: String,
+        direction: String,
+        itemCount: Int,
+        deduplicatedCount: Int,
+        totalBytes: Long,
+        encrypted: Boolean,
+        summaryNote: String
+    ) {
+        dao.insertSyncLog(
+            SyncLogEntity(
+                id = UUID.randomUUID().toString(),
+                timestampMs = System.currentTimeMillis(),
+                archiveName = archiveName,
+                direction = direction,
+                itemCount = itemCount,
+                deduplicatedCount = deduplicatedCount,
+                totalBytes = totalBytes,
+                encrypted = encrypted,
+                summaryNote = summaryNote
+            )
+        )
+    }
+
     // Cloud Backup & Restore
     suspend fun exportEncryptedCloudBackup(
         targetUri: Uri,

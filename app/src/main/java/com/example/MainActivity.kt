@@ -38,11 +38,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -50,14 +53,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.firebase.FirestoreCloudSyncRepository
+import com.example.data.firebase.GoogleAuthHelper
 import com.example.data.local.GalleryDatabase
 import com.example.data.prefs.GalleryPreferences
+import com.example.data.prefs.GallerySettings
 import com.example.data.repo.GalleryRepository
 import com.example.ui.GalleryViewModel
 import com.example.ui.components.AddMediaBottomSheet
@@ -66,6 +73,7 @@ import com.example.ui.components.CreateAlbumDialog
 import com.example.ui.navigation.GalleryRoute
 import com.example.ui.screens.AlbumDetailScreen
 import com.example.ui.screens.AlbumsTabScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CloudSyncScreen
 import com.example.ui.screens.ExploreTabScreen
 import com.example.ui.screens.MediaViewerScreen
@@ -77,6 +85,11 @@ import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.OneGalleryTheme
 import com.example.ui.util.Formatters
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,19 +105,75 @@ class MainActivity : ComponentActivity() {
         val incomingViewUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
 
         setContent {
-            val galleryViewModel: GalleryViewModel = viewModel(
-                factory = GalleryViewModel.factory(repository)
-            )
-            val settings by galleryViewModel.settings.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val credentialManager = remember(context) { CredentialManager.create(context) }
+            val rootSettings by prefs.settingsFlow.collectAsStateWithLifecycle(initialValue = GallerySettings())
+
+            var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose {
+                    Firebase.auth.removeAuthStateListener(listener)
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                if (Firebase.auth.currentUser == null) {
+                    GoogleAuthHelper.attemptAutoSignIn(
+                        context = context,
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                        onUnauthenticated = {}
+                    )
+                }
+            }
 
             OneGalleryTheme(
-                themeMode = settings.themeMode,
-                dynamicColor = settings.dynamicColor
+                themeMode = rootSettings.themeMode,
+                dynamicColor = rootSettings.dynamicColor
             ) {
-                OneGalleryApp(
-                    viewModel = galleryViewModel,
-                    incomingViewUri = incomingViewUri
-                )
+                val user = currentUser
+                if (user == null) {
+                    AuthScreen(
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                    )
+                } else {
+                    key(user.uid) {
+                        val firestoreDb = remember {
+                            FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+                        }
+                        val cloudRepository = remember(firestoreDb) {
+                            FirestoreCloudSyncRepository(applicationContext, firestoreDb)
+                        }
+                        val galleryViewModel: GalleryViewModel = viewModel(
+                            key = user.uid,
+                            factory = GalleryViewModel.factory(
+                                repository = repository,
+                                cloudRepository = cloudRepository,
+                                currentUserId = user.uid
+                            )
+                        )
+                        OneGalleryApp(
+                            viewModel = galleryViewModel,
+                            userEmail = user.email,
+                            userDisplayName = user.displayName,
+                            incomingViewUri = incomingViewUri,
+                            onSignOut = {
+                                GoogleAuthHelper.signOut(
+                                    credentialManager = credentialManager,
+                                    scope = scope,
+                                    onSignOutComplete = { currentUser = null }
+                                )
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -125,7 +194,10 @@ private enum class HomeTab(
 @Composable
 private fun OneGalleryApp(
     viewModel: GalleryViewModel,
-    incomingViewUri: Uri?
+    userEmail: String?,
+    userDisplayName: String?,
+    incomingViewUri: Uri?,
+    onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -143,6 +215,7 @@ private fun OneGalleryApp(
     val syncLogs by viewModel.syncLogs.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val cloudMediaState by viewModel.cloudMediaState.collectAsStateWithLifecycle()
     val vaultUnlocked by viewModel.vaultUnlocked.collectAsStateWithLifecycle()
     val isSavingEdit by viewModel.isSavingEdit.collectAsStateWithLifecycle()
 
@@ -579,7 +652,13 @@ private fun OneGalleryApp(
                 syncLogs = syncLogs,
                 settings = settings,
                 syncState = cloudSyncState,
+                userEmail = userEmail,
+                userDisplayName = userDisplayName,
+                cloudMediaState = cloudMediaState,
                 onBack = { navController.popBackStack() },
+                onSyncToFirebaseCloud = viewModel::syncToFirebaseCloud,
+                onDeleteCloudItem = viewModel::deleteCloudItem,
+                onSignOut = onSignOut,
                 onToggleCompressWebP = viewModel::setCloudCompressWebP,
                 onStartEncryptedBackup = { passphrase ->
                     pendingCloudPassphrase = passphrase

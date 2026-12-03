@@ -1,9 +1,13 @@
 package com.example.ui
 
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.CloudAlbum
+import com.example.data.firebase.CloudMediaItem
+import com.example.data.firebase.FirestoreCloudSyncRepository
 import com.example.data.media.PhotoEditParams
 import com.example.data.model.AlbumEntity
 import com.example.data.model.GalleryFilterChip
@@ -13,6 +17,8 @@ import com.example.data.prefs.GallerySettings
 import com.example.data.repo.GalleryRepository
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.util.Formatters
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,8 +26,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -41,12 +49,22 @@ sealed interface CloudSyncUiState {
     data class Error(val message: String) : CloudSyncUiState
 }
 
+sealed interface CloudItemsUiState {
+    data object Loading : CloudItemsUiState
+    data class Success(val items: List<CloudMediaItem>) : CloudItemsUiState
+    data class Error(val message: String) : CloudItemsUiState
+}
+
 data class TimelineSection(
     val header: String,
     val items: List<MediaItemEntity>
 )
 
-class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() {
+class GalleryViewModel(
+    private val repository: GalleryRepository,
+    private val cloudRepository: FirestoreCloudSyncRepository,
+    private val currentUserId: String
+) : ViewModel() {
 
     val activeMedia: StateFlow<List<MediaItemEntity>> = repository.activeMedia
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -65,6 +83,31 @@ class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() 
 
     val settings: StateFlow<GallerySettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GallerySettings())
+
+    // Two-tier Flow error unwrapping for real-time Firestore cloud media
+    val cloudMediaState: StateFlow<CloudItemsUiState> = cloudRepository.observeCloudMedia(currentUserId)
+        .map<List<CloudMediaItem>, CloudItemsUiState> { CloudItemsUiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing cloud media", rootError)
+            emit(CloudItemsUiState.Error(rootError.message ?: "Gagal memuat data cloud"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CloudItemsUiState.Loading)
+
+    val cloudAlbums: StateFlow<List<CloudAlbum>> = cloudRepository.observeCloudAlbums(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing cloud albums", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedFilter = MutableStateFlow(GalleryFilterChip.ALL)
     val selectedFilter: StateFlow<GalleryFilterChip> = _selectedFilter.asStateFlow()
@@ -324,7 +367,57 @@ class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() 
         }
     }
 
-    // Cloud Backup & Restore
+    // Real-time Firebase Firestore Cloud Sync
+    fun syncToFirebaseCloud() {
+        viewModelScope.launch {
+            val items = activeMedia.value
+            val albums = userAlbums.value
+            if (items.isEmpty() && albums.isEmpty()) {
+                _cloudSyncState.value = CloudSyncUiState.Error("Tambahkan media terlebih dahulu sebelum sinkronisasi.")
+                return@launch
+            }
+            val existingCloud = (cloudMediaState.value as? CloudItemsUiState.Success)?.items ?: emptyList()
+            _cloudSyncState.value = CloudSyncUiState.Running(0, items.size.coerceAtLeast(1), "Menghubungkan Firebase Firestore...")
+
+            cloudRepository.syncMediaAndAlbumsToCloud(
+                userId = currentUserId,
+                localItems = items,
+                localAlbums = albums,
+                existingCloudMedia = existingCloud,
+                onProgress = { cur, total, label ->
+                    _cloudSyncState.value = CloudSyncUiState.Running(cur, total, label)
+                }
+            ).onSuccess { result ->
+                repository.markItemsCloudSynced(result.syncedIds)
+                repository.recordCloudSyncLog(
+                    archiveName = "Firebase Firestore Cloud",
+                    direction = "BACKUP",
+                    itemCount = result.syncedIds.size,
+                    deduplicatedCount = result.deduplicatedCount,
+                    totalBytes = items.sumOf { it.sizeBytes },
+                    encrypted = true,
+                    summaryNote = "Firebase Sync • ${result.uploadedCount} baru, ${result.deduplicatedCount} deduplikasi"
+                )
+                _cloudSyncState.value = CloudSyncUiState.Success(
+                    "Sinkronisasi Firebase selesai: ${result.uploadedCount} media diunggah, ${result.deduplicatedCount} duplikat dilewati."
+                )
+            }.onFailure { err ->
+                _cloudSyncState.value = CloudSyncUiState.Error(
+                    err.localizedMessage ?: "Gagal menyinkronkan ke Firebase Cloud"
+                )
+            }
+        }
+    }
+
+    fun deleteCloudItem(mediaId: String) {
+        viewModelScope.launch {
+            cloudRepository.deleteCloudMedia(currentUserId, mediaId)
+                .onSuccess { _messages.tryEmit("Item dihapus dari Firebase Cloud") }
+                .onFailure { _messages.tryEmit(it.localizedMessage ?: "Gagal menghapus item cloud") }
+        }
+    }
+
+    // Encrypted .ogcloud Archive Backup & Restore (SAF / Google Drive)
     fun exportEncryptedCloudBackup(targetUri: Uri, archiveName: String, passphrase: String) {
         viewModelScope.launch {
             val items = activeMedia.value
@@ -345,11 +438,11 @@ class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() 
             ).onSuccess { summary ->
                 val savedStr = Formatters.formatFileSize(summary.savedByDedupOrCompressionBytes)
                 _cloudSyncState.value = CloudSyncUiState.Success(
-                    "Cadangan cloud terenkripsi selesai: ${summary.exportedCount} media, ${summary.deduplicatedCount} duplikat dideduplikasi (hemat $savedStr)."
+                    "Cadangan arsip terenkripsi selesai: ${summary.exportedCount} media, ${summary.deduplicatedCount} duplikat dideduplikasi (hemat $savedStr)."
                 )
             }.onFailure { err ->
                 _cloudSyncState.value = CloudSyncUiState.Error(
-                    err.localizedMessage ?: "Gagal membuat cadangan cloud"
+                    err.localizedMessage ?: "Gagal membuat cadangan arsip"
                 )
             }
         }
@@ -371,7 +464,7 @@ class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() 
                 )
             }.onFailure { err ->
                 _cloudSyncState.value = CloudSyncUiState.Error(
-                    err.localizedMessage ?: "Gagal memulihkan cadangan cloud"
+                    err.localizedMessage ?: "Gagal memulihkan cadangan arsip"
                 )
             }
         }
@@ -436,17 +529,22 @@ class GalleryViewModel(private val repository: GalleryRepository) : ViewModel() 
     }
 
     companion object {
+        private const val TAG = "GalleryVM"
         const val VIRTUAL_ALL = "__virtual_all__"
         const val VIRTUAL_VIDEOS = "__virtual_videos__"
         const val VIRTUAL_FAVORITES = "__virtual_favorites__"
         const val VIRTUAL_ANIMATED = "__virtual_animated__"
         const val VIRTUAL_PRO = "__virtual_pro__"
 
-        fun factory(repository: GalleryRepository): ViewModelProvider.Factory =
+        fun factory(
+            repository: GalleryRepository,
+            cloudRepository: FirestoreCloudSyncRepository,
+            currentUserId: String
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return GalleryViewModel(repository) as T
+                    return GalleryViewModel(repository, cloudRepository, currentUserId) as T
                 }
             }
     }

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,28 +18,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -63,19 +74,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import com.example.R
+import com.example.data.firebase.CloudMediaItem
 import com.example.data.model.CloudSyncState
 import com.example.data.model.MediaItemEntity
 import com.example.data.model.SyncLogEntity
 import com.example.data.prefs.GallerySettings
+import com.example.ui.CloudItemsUiState
 import com.example.ui.CloudSyncUiState
 import com.example.ui.components.MediaThumbnailTile
 import com.example.ui.theme.AppThemeMode
@@ -408,7 +423,13 @@ fun CloudSyncScreen(
     syncLogs: List<SyncLogEntity>,
     settings: GallerySettings,
     syncState: CloudSyncUiState,
+    userEmail: String?,
+    userDisplayName: String?,
+    cloudMediaState: CloudItemsUiState,
     onBack: () -> Unit,
+    onSyncToFirebaseCloud: () -> Unit,
+    onDeleteCloudItem: (String) -> Unit,
+    onSignOut: () -> Unit,
     onToggleCompressWebP: (Boolean) -> Unit,
     onStartEncryptedBackup: (passphrase: String) -> Unit,
     onStartEncryptedRestore: (passphrase: String) -> Unit,
@@ -417,6 +438,7 @@ fun CloudSyncScreen(
     var passphraseDialogMode by remember { mutableStateOf<String?>(null) } // "BACKUP" or "RESTORE"
     var passphrase by remember { mutableStateOf("") }
     var passphraseError by remember { mutableStateOf<String?>(null) }
+    var cloudItemToDelete by remember { mutableStateOf<CloudMediaItem?>(null) }
 
     val syncedCount = remember(activeMedia) {
         activeMedia.count { it.syncState == CloudSyncState.SYNCED_ARCHIVE }
@@ -469,13 +491,13 @@ fun CloudSyncScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    "Arsip Cloud Terenkripsi AES-256-GCM",
+                                    "Firebase Cloud & Arsip Terenkripsi",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                "Cadangkan & pulihkan koleksi galeri langsung ke Google Drive, OneDrive, atau folder cloud melalui Android Storage Access Framework dengan deduplikasi SHA-256.",
+                                "Sinkronkan galeri secara real-time dengan Firebase Firestore atau buat arsip AES-256-GCM (.ogcloud) ke Drive dengan deduplikasi SHA-256.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -484,29 +506,182 @@ fun CloudSyncScreen(
                 }
             }
 
-            // Honest Firebase notice
+            // Google Account & Firebase Cloud Card
             item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            Icons.Filled.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Firebase Cloud Sync tidak diaktifkan saat penyiapan awal. Aplikasi menggunakan brankas arsip cloud SAF terenkripsi (.ogcloud) yang tetap berfungsi penuh dan aman ke Drive/penyimpanan pilihan Anda.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Akun Google",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = userEmail?.takeIf { it.isNotBlank() } ?: "Terhubung ke Firebase Cloud",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("sign_out_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "Keluar Akun Google",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Keluar")
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudDone,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Firebase Firestore aktif • Isolasi data per pengguna (SHA-256 & pratinjau WebP)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onSyncToFirebaseCloud,
+                            enabled = syncState !is CloudSyncUiState.Running,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("firebase_sync_btn")
+                        ) {
+                            Icon(Icons.Filled.CloudSync, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sinkronkan ke Firebase Cloud")
+                        }
+                    }
+                }
+            }
+
+            // Real-time Firebase Cloud Gallery Preview
+            item {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (cloudMediaState) {
+                            is CloudItemsUiState.Loading -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        text = "Memuat galeri Firebase Cloud...",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                            is CloudItemsUiState.Error -> {
+                                Text("Galeri Firebase Cloud", style = MaterialTheme.typography.titleMedium)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = cloudMediaState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                            is CloudItemsUiState.Success -> {
+                                val cloudItems = cloudMediaState.items
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Galeri Firebase Cloud",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "${cloudItems.size} item",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                if (cloudItems.isEmpty()) {
+                                    Text(
+                                        text = "Belum ada media tersinkron di Firebase Cloud. Tekan tombol Sinkronkan di atas untuk mencadangkan metadata & pratinjau WebP.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.testTag("cloud_gallery_row")
+                                    ) {
+                                        items(cloudItems, key = { it.id }) { cloudItem ->
+                                            CloudMediaPreviewTile(
+                                                item = cloudItem,
+                                                onDeleteClick = { cloudItemToDelete = cloudItem }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -757,6 +932,130 @@ fun CloudSyncScreen(
                 TextButton(onClick = { passphraseDialogMode = null }) { Text("Batal") }
             }
         )
+    }
+
+    cloudItemToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { cloudItemToDelete = null },
+            title = { Text("Hapus dari Firebase Cloud?") },
+            text = {
+                Text("\"${target.displayName}\" akan dihapus dari koleksi Firebase Cloud Anda. Salinan lokal di perangkat tetap aman.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteCloudItem(target.id)
+                        cloudItemToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Hapus Cloud")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cloudItemToDelete = null }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CloudMediaPreviewTile(
+    item: CloudMediaItem,
+    onDeleteClick: () -> Unit
+) {
+    val previewBitmap = remember(item.id, item.previewBase64) {
+        val raw = item.previewBase64
+        if (raw.isNullOrBlank()) null
+        else runCatching {
+            val bytes = Base64.decode(raw, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier.width(136.dp)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = item.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (item.video) Icons.Filled.Videocam else Icons.Filled.Image,
+                        contentDescription = item.displayName,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .align(Alignment.Center)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = item.formatName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .size(36.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.52f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Hapus dari cloud",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .size(16.dp)
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = Formatters.formatFileSize(item.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
