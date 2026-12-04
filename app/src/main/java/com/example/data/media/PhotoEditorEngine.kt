@@ -17,6 +17,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,6 +78,17 @@ enum class BackgroundReplaceMode(val label: String, val previewHex: Long?) {
     CUSTOM_PHOTO("Foto Galeri", null)
 }
 
+enum class TextOverlayStyle(val label: String) {
+    CLASSIC("Klasik"),
+    EDITORIAL_SERIF("Editorial"),
+    TYPEWRITER("Mesin Ketik"),
+    PILL_DARK("Kapsul Gelap"),
+    PILL_GOLD("Kapsul Emas"),
+    OUTLINE("Garis Tepi"),
+    NEON_GLOW("Neon")
+}
+
+@Immutable
 data class DrawStroke(
     val id: String = UUID.randomUUID().toString(),
     val points: List<Pair<Float, Float>>, // Normalized 0f..1f coordinates
@@ -85,15 +97,18 @@ data class DrawStroke(
     val isMosaic: Boolean = false
 )
 
+@Immutable
 data class TextOverlayItem(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val xNorm: Float = 0.5f,
     val yNorm: Float = 0.5f,
     val colorArgb: Int = Color.WHITE,
-    val scale: Float = 1f
+    val scale: Float = 1f,
+    val style: TextOverlayStyle = TextOverlayStyle.CLASSIC
 )
 
+@Immutable
 data class StickerOverlayItem(
     val id: String = UUID.randomUUID().toString(),
     val emoji: String? = null,
@@ -103,6 +118,7 @@ data class StickerOverlayItem(
     val scale: Float = 1f
 )
 
+@Immutable
 data class PhotoEditParams(
     val brightness: Float = 0f,           // -0.5f .. +0.5f
     val contrast: Float = 1f,             // 0.5f .. 1.8f
@@ -750,15 +766,62 @@ object PhotoEditorEngine {
         params.textOverlays.forEach { txt ->
             val cx = txt.xNorm * w
             val cy = txt.yNorm * h
+            val fontSizePx = (minDim * 0.062f * txt.scale).coerceAtLeast(24f)
+            val resolvedTypeface = when (txt.style) {
+                TextOverlayStyle.EDITORIAL_SERIF -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+                TextOverlayStyle.TYPEWRITER -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                else -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = txt.colorArgb
-                textSize = (minDim * 0.065f * txt.scale).coerceAtLeast(24f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = when (txt.style) {
+                    TextOverlayStyle.PILL_GOLD -> Color.parseColor("#121212")
+                    else -> txt.colorArgb
+                }
+                textSize = fontSizePx
+                typeface = resolvedTypeface
                 textAlign = Paint.Align.CENTER
-                setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+                when (txt.style) {
+                    TextOverlayStyle.NEON_GLOW -> setShadowLayer(18f, 0f, 0f, txt.colorArgb)
+                    TextOverlayStyle.PILL_DARK, TextOverlayStyle.PILL_GOLD -> Unit
+                    else -> setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+                }
             }
             val fm = textPaint.fontMetrics
             val baselineY = cy - (fm.ascent + fm.descent) / 2f
+            val measuredW = textPaint.measureText(txt.text)
+            val textH = (fm.descent - fm.ascent)
+
+            if (txt.style == TextOverlayStyle.PILL_DARK || txt.style == TextOverlayStyle.PILL_GOLD) {
+                val padX = fontSizePx * 0.65f
+                val padY = fontSizePx * 0.34f
+                val pillRect = RectF(
+                    cx - measuredW / 2f - padX,
+                    cy - textH / 2f - padY,
+                    cx + measuredW / 2f + padX,
+                    cy + textH / 2f + padY
+                )
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (txt.style == TextOverlayStyle.PILL_GOLD) {
+                        Color.parseColor("#C8A97E")
+                    } else {
+                        Color.argb(215, 18, 18, 22)
+                    }
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRoundRect(pillRect, pillRect.height() * 0.45f, pillRect.height() * 0.45f, bgPaint)
+            }
+
+            if (txt.style == TextOverlayStyle.OUTLINE) {
+                val strokePaint = Paint(textPaint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (fontSizePx * 0.14f).coerceAtLeast(3f)
+                    strokeJoin = Paint.Join.ROUND
+                    color = if (txt.colorArgb == Color.BLACK) Color.WHITE else Color.parseColor("#121212")
+                    clearShadowLayer()
+                }
+                canvas.drawText(txt.text, cx, baselineY, strokePaint)
+            }
+
             canvas.drawText(txt.text, cx, baselineY, textPaint)
         }
     }

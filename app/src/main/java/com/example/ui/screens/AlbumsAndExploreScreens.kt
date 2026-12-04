@@ -194,7 +194,11 @@ fun AlbumsTabScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(albums, key = { it.id }) { album ->
+                items(
+                    items = albums,
+                    key = { it.id },
+                    contentType = { "album_card" }
+                ) { album ->
                     AlbumEditorialCard(
                         album = album,
                         canMerge = userAlbums.size >= 2,
@@ -357,15 +361,20 @@ private fun AlbumEditorialCard(
                 }
 
                 if (!album.isSmartVirtual) {
-                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(2.dp)) {
                         IconButton(
                             onClick = { menuExpanded = true },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.48f))
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Opsi album", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.50f))
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Opsi album", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
@@ -540,7 +549,11 @@ fun AlbumDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxSize().padding(padding)
             ) {
-                items(items, key = { it.id }) { item ->
+                items(
+                    items = items,
+                    key = { it.id },
+                    contentType = { if (it.isVideo) "video_tile" else "photo_tile" }
+                ) { item ->
                     MediaThumbnailTile(
                         item = item,
                         isSelectionMode = false,
@@ -660,6 +673,8 @@ fun StoriesTabScreen(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(leadStory.coverUri)
+                                        .size(720)
+                                        .allowRgb565(true)
                                         .crossfade(true)
                                         .build(),
                                     imageLoader = imageLoader,
@@ -745,7 +760,12 @@ fun StoriesTabScreen(
                                         Box(modifier = Modifier.fillMaxSize()) {
                                             if (story.coverUri != null) {
                                                 AsyncImage(
-                                                    model = story.coverUri,
+                                                    model = ImageRequest.Builder(context)
+                                                        .data(story.coverUri)
+                                                        .size(540)
+                                                        .allowRgb565(true)
+                                                        .crossfade(false)
+                                                        .build(),
                                                     imageLoader = imageLoader,
                                                     contentDescription = story.title,
                                                     contentScale = ContentScale.Crop,
@@ -761,18 +781,24 @@ fun StoriesTabScreen(
                                                         )
                                                     )
                                             )
-                                            Surface(
+                                            IconButton(
                                                 onClick = { onOpenStory(story, true) },
-                                                shape = CircleShape,
-                                                color = Color.Black.copy(alpha = 0.55f),
-                                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(48.dp)
                                             ) {
-                                                Icon(
-                                                    Icons.Filled.Slideshow,
-                                                    contentDescription = "Slideshow",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.padding(8.dp).size(16.dp)
-                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.58f)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Slideshow,
+                                                        contentDescription = "Slideshow",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.padding(8.dp).size(16.dp)
+                                                    )
+                                                }
                                             }
                                             Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                                                 Text(

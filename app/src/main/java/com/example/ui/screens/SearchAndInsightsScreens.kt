@@ -321,7 +321,11 @@ fun SmartSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filteredResults, key = { it.id }) { item ->
+                    items(
+                        items = filteredResults,
+                        key = { it.id },
+                        contentType = { if (it.isVideo) "video_tile" else "photo_tile" }
+                    ) { item ->
                         MediaThumbnailTile(
                             item = item,
                             isSelectionMode = false,
@@ -506,7 +510,9 @@ fun PhotoMapScreen(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(cluster.items.first().uriString)
-                                        .crossfade(true)
+                                        .size(220)
+                                        .allowRgb565(true)
+                                        .crossfade(false)
                                         .build(),
                                     imageLoader = imageLoader,
                                     contentDescription = cluster.items.first().displayName,
@@ -593,7 +599,12 @@ fun PhotoMapScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(cluster.items, key = { it.id }) { item ->
                                     AsyncImage(
-                                        model = item.uriString,
+                                        model = ImageRequest.Builder(context)
+                                            .data(item.uriString)
+                                            .size(220)
+                                            .allowRgb565(true)
+                                            .crossfade(false)
+                                            .build(),
                                         imageLoader = imageLoader,
                                         contentDescription = item.displayName,
                                         contentScale = ContentScale.Crop,
@@ -766,7 +777,11 @@ fun CleanerScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(blurryPhotos, key = { it.id }) { item ->
+                        items(
+                            items = blurryPhotos,
+                            key = { it.id },
+                            contentType = { "blurry_tile" }
+                        ) { item ->
                             Box {
                                 MediaThumbnailTile(
                                     item = item,

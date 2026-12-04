@@ -4,6 +4,9 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -13,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +24,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -63,10 +71,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -112,6 +122,7 @@ import com.example.data.model.CloudSyncState
 import com.example.data.model.MediaFormat
 import com.example.data.model.MediaItemEntity
 import com.example.ui.util.Formatters
+import com.example.ui.util.TextShareStyle
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -130,7 +141,8 @@ fun MediaViewerScreen(
     onCaptureVideoFrame: (MediaItemEntity, Long) -> Unit,
     onRevertToOriginal: (MediaItemEntity) -> Unit,
     onUpdateTags: (MediaItemEntity, String) -> Unit,
-    onShare: (MediaItemEntity, stripLocationOverride: Boolean?) -> Unit,
+    onShare: (MediaItemEntity, stripLocationOverride: Boolean?, captionText: String?, captionStyle: TextShareStyle) -> Unit,
+    onShareStyledTextOnly: (rawText: String, style: TextShareStyle, metadataLabel: String?) -> Unit = { _, _, _ -> },
     onMoveToAlbum: (MediaItemEntity) -> Unit,
     onToggleVaultLock: (MediaItemEntity) -> Unit,
     onDelete: (MediaItemEntity) -> Unit
@@ -154,6 +166,14 @@ fun MediaViewerScreen(
     var playMotionPhoto by remember(currentItem.id) { mutableStateOf(false) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var tagsInput by remember(currentItem.id) { mutableStateOf(currentItem.tagsCsv) }
+    var showStyledTextShareDialog by remember { mutableStateOf(false) }
+    var shareCaptionDraft by remember(currentItem.id) {
+        mutableStateOf(
+            currentItem.detectedText.takeIf { it.isNotBlank() }?.take(160)
+                ?: currentItem.displayName.substringBeforeLast('.')
+        )
+    }
+    var selectedTextShareStyle by remember { mutableStateOf(TextShareStyle.KUTIPAN_EDITORIAL) }
 
     LaunchedEffect(isSlideshowPlaying, pagerState.currentPage, items.size) {
         if (isSlideshowPlaying && items.size > 1) {
@@ -210,11 +230,12 @@ fun MediaViewerScreen(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 64.dp, end = 16.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("motion_photo_toggle")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Icon(Icons.Filled.MotionPhotosOn, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -237,6 +258,7 @@ fun MediaViewerScreen(
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 62.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("slideshow_stop_pill")
             ) {
                 Row(
@@ -349,13 +371,21 @@ fun MediaViewerScreen(
                                 showTagsDialog = true
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("Bagikan dengan Gaya Teks...") },
+                            leadingIcon = { Icon(Icons.Filled.Share, null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showStyledTextShareDialog = true
+                            }
+                        )
                         if (!currentItem.isVideo) {
                             DropdownMenuItem(
                                 text = { Text("Bagikan Tanpa Lokasi GPS") },
                                 leadingIcon = { Icon(Icons.Filled.LocationOff, null) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onShare(currentItem, true)
+                                    onShare(currentItem, true, null, TextShareStyle.POLOS)
                                 }
                             )
                         } else {
@@ -449,7 +479,7 @@ fun MediaViewerScreen(
                     label = "Bagikan",
                     tint = Color.White,
                     testTag = "viewer_share_btn",
-                    onClick = { onShare(currentItem, null) }
+                    onClick = { onShare(currentItem, null, null, TextShareStyle.POLOS) }
                 )
 
                 ViewerActionButton(
@@ -549,6 +579,80 @@ fun MediaViewerScreen(
             }
         )
     }
+
+    if (showStyledTextShareDialog) {
+        val previewFormatted = remember(shareCaptionDraft, selectedTextShareStyle, currentItem.cameraModel) {
+            Formatters.formatStyledShareText(
+                rawText = shareCaptionDraft.ifBlank { currentItem.displayName.substringBeforeLast('.') },
+                style = selectedTextShareStyle,
+                metadataLabel = currentItem.cameraModel ?: Formatters.formatDateTime(currentItem.dateTakenMs)
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showStyledTextShareDialog = false },
+            title = { Text("Gaya Berbagi Teks") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = shareCaptionDraft,
+                        onValueChange = { shareCaptionDraft = it },
+                        label = { Text("Teks / Kutipan / OCR") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(TextShareStyle.entries) { styleOpt ->
+                            FilterChip(
+                                selected = selectedTextShareStyle == styleOpt,
+                                onClick = { selectedTextShareStyle = styleOpt },
+                                label = { Text(styleOpt.label) }
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = previewFormatted,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val caption = shareCaptionDraft.trim()
+                        showStyledTextShareDialog = false
+                        onShare(currentItem, null, caption, selectedTextShareStyle)
+                    }
+                ) {
+                    Text("Bagikan + Media")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val caption = shareCaptionDraft.trim().ifBlank { currentItem.displayName }
+                            showStyledTextShareDialog = false
+                            onShareStyledTextOnly(
+                                caption,
+                                selectedTextShareStyle,
+                                currentItem.cameraModel ?: Formatters.formatDateTime(currentItem.dateTakenMs)
+                            )
+                        }
+                    ) {
+                        Text("Teks Saja")
+                    }
+                    TextButton(onClick = { showStyledTextShareDialog = false }) { Text("Batal") }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -637,7 +741,9 @@ private fun ViewerActionButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -657,8 +763,13 @@ private fun ZoomableImagePage(
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
-    var scale by remember(uriString) { mutableFloatStateOf(1f) }
-    var offset by remember(uriString) { mutableStateOf(Offset.Zero) }
+    var targetScale by remember(uriString) { mutableFloatStateOf(1f) }
+    var targetOffset by remember(uriString) { mutableStateOf(Offset.Zero) }
+    val smoothScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "viewer_zoom_scale"
+    )
 
     Box(
         modifier = Modifier
@@ -667,11 +778,11 @@ private fun ZoomableImagePage(
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
-                        if (scale > 1.2f) {
-                            scale = 1f
-                            offset = Offset.Zero
+                        if (targetScale > 1.2f) {
+                            targetScale = 1f
+                            targetOffset = Offset.Zero
                         } else {
-                            scale = 2.5f
+                            targetScale = 2.5f
                         }
                     }
                 )
@@ -681,14 +792,13 @@ private fun ZoomableImagePage(
                     awaitFirstDown(requireUnconsumed = false)
                     do {
                         val event = awaitPointerEvent()
-                        val zoomChange = event.calculateZoom()
-                        val panChange = event.calculatePan()
-                        val multiTouch = event.changes.count { it.pressed } > 1
-
-                        if (multiTouch || scale > 1.02f) {
-                            val newScale = (scale * zoomChange).coerceIn(1f, 4.5f)
-                            scale = newScale
-                            offset = if (newScale > 1.02f) offset + panChange else Offset.Zero
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2 || targetScale > 1.02f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val newScale = (targetScale * zoomChange).coerceIn(1f, 4.5f)
+                            targetScale = newScale
+                            targetOffset = if (newScale > 1.02f) targetOffset + panChange else Offset.Zero
                             event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -707,10 +817,10 @@ private fun ZoomableImagePage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    scaleX = smoothScale
+                    scaleY = smoothScale
+                    translationX = targetOffset.x
+                    translationY = targetOffset.y
                 }
         )
     }
@@ -779,7 +889,11 @@ private fun VideoViewerPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(onClick = onToggleControls)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleControls
+            )
     ) {
         AndroidView(
             factory = { ctx ->

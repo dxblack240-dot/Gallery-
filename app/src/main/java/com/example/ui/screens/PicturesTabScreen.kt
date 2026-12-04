@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,18 +67,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -174,8 +173,10 @@ fun PicturesTabScreen(
 
     var isFastDragging by remember { mutableStateOf(false) }
     var scrollerHeightPx by remember { mutableFloatStateOf(1f) }
-    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
     var pinchAccumulated by remember { mutableFloatStateOf(1f) }
+    val currentGridColumns by rememberUpdatedState(gridColumns)
+    val currentOnSetGridColumns by rememberUpdatedState(onSetGridColumns)
+    val currentOnSetSelection by rememberUpdatedState(onSetSelection)
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -411,7 +412,7 @@ fun PicturesTabScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .weight(1f)
-                        .pointerInput(gridColumns) {
+                        .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 pinchAccumulated = 1f
@@ -420,11 +421,12 @@ fun PicturesTabScreen(
                                     if (event.changes.count { it.pressed } >= 2) {
                                         val zoom = event.calculateZoom()
                                         pinchAccumulated *= zoom
-                                        if (pinchAccumulated > 1.22f && gridColumns > 2) {
-                                            onSetGridColumns(gridColumns - 1)
+                                        val cols = currentGridColumns
+                                        if (pinchAccumulated > 1.22f && cols > 2) {
+                                            currentOnSetGridColumns(cols - 1)
                                             pinchAccumulated = 1f
-                                        } else if (pinchAccumulated < 0.82f && gridColumns < 6) {
-                                            onSetGridColumns(gridColumns + 1)
+                                        } else if (pinchAccumulated < 0.82f && cols < 6) {
+                                            currentOnSetGridColumns(cols + 1)
                                             pinchAccumulated = 1f
                                         }
                                         event.changes.forEach { it.consume() }
@@ -434,6 +436,19 @@ fun PicturesTabScreen(
                         }
                 ) {
                     val dragProcessedIds = remember { mutableSetOf<String>() }
+                    val hitTestVisibleItemId: (androidx.compose.ui.geometry.Offset) -> String? = { pos ->
+                        val px = pos.x.roundToInt()
+                        val py = pos.y.roundToInt()
+                        gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                            val ox = info.offset.x
+                            val oy = info.offset.y
+                            val w = info.size.width
+                            val h = info.size.height
+                            px in ox..(ox + w) && py in oy..(oy + h)
+                        }?.let { info ->
+                            (info.key as? String)?.takeIf { !it.startsWith("header_") }
+                        }
+                    }
 
                     LazyVerticalGrid(
                         state = gridState,
@@ -450,21 +465,20 @@ fun PicturesTabScreen(
                             .fillMaxSize()
                             .then(
                                 if (isSelectionMode) {
-                                    Modifier.pointerInput(sections, isSelectionMode) {
+                                    Modifier.pointerInput(isSelectionMode) {
                                         detectDragGesturesAfterLongPress(
                                             onDragStart = { offset ->
                                                 dragProcessedIds.clear()
-                                                itemBounds.entries.firstOrNull { (_, rect) -> rect.contains(offset) }?.key?.let { hitId ->
+                                                hitTestVisibleItemId(offset)?.let { hitId ->
                                                     dragProcessedIds.add(hitId)
-                                                    onSetSelection(hitId, true)
+                                                    currentOnSetSelection(hitId, true)
                                                 }
                                             },
                                             onDrag = { change, _ ->
                                                 change.consume()
-                                                val pos = change.position
-                                                itemBounds.entries.firstOrNull { (_, rect) -> rect.contains(pos) }?.key?.let { hitId ->
+                                                hitTestVisibleItemId(change.position)?.let { hitId ->
                                                     if (dragProcessedIds.add(hitId)) {
-                                                        onSetSelection(hitId, true)
+                                                        currentOnSetSelection(hitId, true)
                                                     }
                                                 }
                                             },
@@ -478,6 +492,7 @@ fun PicturesTabScreen(
                         sections.forEach { section ->
                             item(
                                 key = "header_${section.header}",
+                                contentType = "section_header",
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
                                 Row(
@@ -502,7 +517,8 @@ fun PicturesTabScreen(
 
                             items(
                                 items = section.items,
-                                key = { it.id }
+                                key = { it.id },
+                                contentType = { if (it.isVideo) "video_tile" else "photo_tile" }
                             ) { mediaItem ->
                                 MediaThumbnailTile(
                                     item = mediaItem,
@@ -515,9 +531,6 @@ fun PicturesTabScreen(
                                     onLongClick = {
                                         if (isSelectionMode) onToggleSelection(mediaItem.id)
                                         else onLongPressPreview(mediaItem)
-                                    },
-                                    modifier = Modifier.onGloballyPositioned { coords ->
-                                        itemBounds[mediaItem.id] = coords.boundsInParent()
                                     }
                                 )
                             }
@@ -535,8 +548,8 @@ fun PicturesTabScreen(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()
-                                .width(28.dp)
-                                .onGloballyPositioned { scrollerHeightPx = it.size.height.toFloat().coerceAtLeast(1f) }
+                                .width(40.dp)
+                                .onSizeChanged { scrollerHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                                 .pointerInput(flatGridItems.size) {
                                     detectVerticalDragGestures(
                                         onDragStart = { yOffset ->
@@ -641,7 +654,9 @@ private fun SelectionActionItem(
     val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)

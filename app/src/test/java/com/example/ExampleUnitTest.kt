@@ -2,9 +2,11 @@ package com.example
 
 import com.example.data.media.PhotoAutoEnhancer
 import com.example.data.media.PhotoFilterPreset
+import com.example.data.media.TextOverlayStyle
 import com.example.data.media.VideoFilterMode
 import com.example.data.model.MediaFormat
 import com.example.ui.util.Formatters
+import com.example.ui.util.TextShareStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -89,6 +91,21 @@ class ExampleUnitTest {
     fun expandedFilterCatalogs_containAddedPresets() {
         assertEquals(16, PhotoFilterPreset.entries.size)
         assertEquals(10, VideoFilterMode.entries.size)
+        assertEquals(7, TextOverlayStyle.entries.size)
+        assertEquals(4, TextShareStyle.entries.size)
+    }
+
+    @Test
+    fun styledShareText_formatsAllShareStylesCorrectly() {
+        val quote = Formatters.formatStyledShareText("Senja di Pantai", TextShareStyle.KUTIPAN_EDITORIAL, "Kamera Pro")
+        assertTrue(quote.contains("“Senja di Pantai”"))
+        assertTrue(quote.contains("Kamera Pro"))
+
+        val frame = Formatters.formatStyledShareText("Catatan", TextShareStyle.KAPSUL_ARTISTIK, null)
+        assertTrue(frame.contains("╭") && frame.contains("Catatan"))
+
+        val lens = Formatters.formatStyledShareText("Momen Emas", TextShareStyle.CATATAN_LENSA, "50mm")
+        assertTrue(lens.contains("✦ Momen Emas ✦") && lens.contains("50mm"))
     }
 }
 

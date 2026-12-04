@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +92,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -99,12 +101,15 @@ import com.example.data.media.CollageLayoutMode
 import com.example.data.media.GalleryImageLoader
 import com.example.data.media.VideoCompressionPreset
 import com.example.data.media.VideoEditConfig
+import com.example.data.media.VideoEditorEngine
 import com.example.data.media.VideoFilterMode
 import com.example.data.model.MediaItemEntity
 import com.example.ui.util.Formatters
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+@androidx.annotation.OptIn(UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoEditorScreen(
     primaryItem: MediaItemEntity,
@@ -143,6 +148,21 @@ fun VideoEditorScreen(
     LaunchedEffect(speed, muteAudio) {
         exoPlayer.setPlaybackSpeed(speed)
         exoPlayer.volume = if (muteAudio) 0f else 1f
+    }
+
+    LaunchedEffect(filterMode, brightness, contrast, sharpness, rotationDegrees) {
+        delay(50L)
+        val previewEffects = VideoEditorEngine.buildPreviewVideoEffects(
+            filterMode = filterMode,
+            brightness = brightness,
+            contrast = contrast,
+            sharpness = sharpness,
+            rotationDegrees = rotationDegrees
+        )
+        exoPlayer.setVideoEffects(previewEffects)
+        if (!exoPlayer.isPlaying) {
+            exoPlayer.seekTo(exoPlayer.currentPosition)
+        }
     }
 
     DisposableEffect(lifecycleOwner, exoPlayer) {
@@ -235,7 +255,14 @@ fun VideoEditorScreen(
                 .weight(0.45f)
                 .padding(14.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black),
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    isPlaying = exoPlayer.isPlaying
+                },
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
@@ -397,9 +424,12 @@ fun VideoEditorScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (sharpness > 0.02f || filterMode != VideoFilterMode.NONE) {
+                if (sharpness > 0.02f || filterMode != VideoFilterMode.NONE ||
+                    kotlin.math.abs(brightness) > 0.02f || kotlin.math.abs(contrast) > 0.02f ||
+                    rotationDegrees != 0
+                ) {
                     Text(
-                        text = "Efek pertajam & filter diterapkan pada berkas video saat Ekspor.",
+                        text = "Filter, warna, rotasi & pertajam aktif real-time di pratinjau dan saat ekspor.",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFC8A97E)
                     )
@@ -710,21 +740,37 @@ fun CollageGifScreen(
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(selectedPhotos, key = { it.id }) { photo ->
-                    Box(modifier = Modifier.size(58.dp).clip(RoundedCornerShape(10.dp))) {
+                    Box(modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {
                         AsyncImage(
-                            model = photo.uriString,
+                            model = remember(photo.uriString) {
+                                ImageRequest.Builder(context)
+                                    .data(photo.uriString)
+                                    .size(220)
+                                    .allowRgb565(true)
+                                    .crossfade(false)
+                                    .build()
+                            },
                             imageLoader = imageLoader,
                             contentDescription = photo.displayName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        Surface(
-                            onClick = { selectedPhotos.remove(photo) },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier.size(18.dp).align(Alignment.TopEnd).padding(2.dp)
+                        Box(
+                            contentAlignment = Alignment.TopEnd,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .align(Alignment.TopEnd)
+                                .clickable { selectedPhotos.remove(photo) }
                         ) {
-                            Icon(Icons.Filled.Close, null, tint = Color.White, modifier = Modifier.padding(2.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(20.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Hapus foto", tint = Color.White, modifier = Modifier.padding(3.dp))
+                            }
                         }
                     }
                 }
@@ -757,20 +803,27 @@ fun CollageGifScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(bottom = 10.dp)) {
                     listOf(Color(0xFF11131A), Color.White, Color(0xFF0381FE), Color(0xFFFFD6E0), Color(0xFF1B4332)).forEach { c ->
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(c)
-                                .border(
-                                    width = if (bgColor == c) 2.5.dp else 1.dp,
-                                    color = if (bgColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                                    shape = CircleShape
-                                )
                                 .clickable { bgColor = c }
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(c)
+                                    .border(
+                                        width = if (bgColor == c) 2.5.dp else 1.dp,
+                                        color = if (bgColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
                     }
                 }
             } else {
@@ -811,7 +864,14 @@ fun CollageGifScreen(
                                 }
                         ) {
                             AsyncImage(
-                                model = p.uriString,
+                                model = remember(p.uriString) {
+                                    ImageRequest.Builder(context)
+                                        .data(p.uriString)
+                                        .size(260)
+                                        .allowRgb565(true)
+                                        .crossfade(false)
+                                        .build()
+                                },
                                 imageLoader = imageLoader,
                                 contentDescription = p.displayName,
                                 contentScale = ContentScale.Crop,

@@ -4,13 +4,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -23,16 +20,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,15 +82,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
@@ -112,8 +110,7 @@ data class EditorialNavItem(
     val testTag: String
 )
 
-private val SmoothTransitionSpec = tween<Float>(durationMillis = 250, easing = FastOutSlowInEasing)
-private val SmoothDpSpec = tween<androidx.compose.ui.unit.Dp>(durationMillis = 250, easing = FastOutSlowInEasing)
+private val SmoothTransitionSpec = tween<Float>(durationMillis = 230, easing = FastOutSlowInEasing)
 
 @Composable
 fun FloatingCapsuleBottomBar(
@@ -154,17 +151,20 @@ fun FloatingCapsuleBottomBar(
                         .fillMaxSize()
                         .padding(6.dp)
                 ) {
+                    val density = LocalDensity.current
                     val tabWidth = maxWidth / items.size.coerceAtLeast(1)
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = tabWidth * selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
-                        animationSpec = SmoothDpSpec,
+                    val tabWidthPx = with(density) { tabWidth.toPx() }
+                    val targetIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                    val indicatorTranslationPx by animateFloatAsState(
+                        targetValue = tabWidthPx * targetIndex,
+                        animationSpec = SmoothTransitionSpec,
                         label = "capsule_pill_slide"
                     )
 
-                    // Sliding soft indicator pill
+                    // GPU-accelerated sliding soft indicator pill
                     Box(
                         modifier = Modifier
-                            .offset(x = indicatorOffset)
+                            .graphicsLayer { translationX = indicatorTranslationPx }
                             .width(tabWidth)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(26.dp))
@@ -189,11 +189,7 @@ fun FloatingCapsuleBottomBar(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(26.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { onSelectIndex(idx) }
-                                    )
+                                    .clickable { onSelectIndex(idx) }
                                     .testTag(navItem.testTag)
                             ) {
                                 Icon(
@@ -231,21 +227,22 @@ fun EditorialCollapsingTopBar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val titleSizeSp by animateFloatAsState(
-        targetValue = if (isCollapsed) 22f else 34f,
+    // GPU-only scale + alpha avoid grid relayout jitter while scrolling
+    val titleScale by animateFloatAsState(
+        targetValue = if (isCollapsed) 0.70f else 1f,
         animationSpec = SmoothTransitionSpec,
-        label = "topbar_title_size"
+        label = "topbar_title_scale"
     )
-    val verticalPad by animateDpAsState(
-        targetValue = if (isCollapsed) 8.dp else 16.dp,
-        animationSpec = SmoothDpSpec,
-        label = "topbar_vpad"
+    val subtitleAlpha by animateFloatAsState(
+        targetValue = if (!isCollapsed && subtitle.isNotBlank()) 1f else 0f,
+        animationSpec = SmoothTransitionSpec,
+        label = "topbar_subtitle_alpha"
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = verticalPad)
+            .padding(horizontal = 22.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -254,26 +251,26 @@ fun EditorialCollapsingTopBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontSize = titleSizeSp.sp,
-                        lineHeight = (titleSizeSp + 6f).sp
-                    ),
+                    style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = titleScale
+                        scaleY = titleScale
+                        transformOrigin = TransformOrigin(0f, 0.55f)
+                    }
                 )
-                AnimatedVisibility(
-                    visible = !isCollapsed && subtitle.isNotBlank(),
-                    enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                        expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                        shrinkVertically(tween(180, easing = FastOutSlowInEasing))
-                ) {
+                if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .graphicsLayer { alpha = subtitleAlpha }
                     )
                 }
             }
@@ -498,7 +495,9 @@ private fun LongPressMenuButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -763,7 +762,9 @@ fun MenuPanelBottomSheet(
                                     val selected = settings.accentPreset == preset
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
                                         modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable { onSelectAccentPreset(preset) }
                                             .padding(4.dp)
@@ -895,7 +896,9 @@ private fun ThinLineGridTile(
         shape = RoundedCornerShape(cornerDp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.testTag(testTag)
+        modifier = modifier
+            .heightIn(min = 68.dp)
+            .testTag(testTag)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -939,7 +942,9 @@ private fun StudioCreativeItem(
         shape = RoundedCornerShape(cornerDp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-        modifier = modifier.testTag(testTag)
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .testTag(testTag)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,8 +1,10 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "media_items")
 data class MediaItemEntity(
     @PrimaryKey val id: String,
@@ -52,6 +54,7 @@ data class MediaItemEntity(
         get() = tagsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 }
 
+@Immutable
 @Entity(tableName = "albums")
 data class AlbumEntity(
     @PrimaryKey val id: String,
@@ -62,6 +65,7 @@ data class AlbumEntity(
     val isHidden: Boolean = false
 )
 
+@Immutable
 @Entity(tableName = "sync_logs")
 data class SyncLogEntity(
     @PrimaryKey val id: String,

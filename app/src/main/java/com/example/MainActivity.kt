@@ -9,9 +9,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,6 +130,7 @@ import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.theme.OneGalleryTheme
 import com.example.ui.util.Formatters
+import com.example.ui.util.TextShareStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -352,7 +359,23 @@ private fun OneGalleryApp(
 
     NavHost(
         navController = navController,
-        startDestination = GalleryRoute.Home
+        startDestination = GalleryRoute.Home,
+        enterTransition = {
+            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 14 }
+        },
+        exitTransition = {
+            fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 16 }
+        },
+        popEnterTransition = {
+            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 14 }
+        },
+        popExitTransition = {
+            fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 12 }
+        }
     ) {
         composable<GalleryRoute.Home> {
             var currentTabIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -430,7 +453,15 @@ private fun OneGalleryApp(
                                     .fillMaxHeight()
                                     .nestedScroll(capsuleScrollConnection)
                             ) {
-                                when (currentTab) {
+                                AnimatedContent(
+                                    targetState = currentTab,
+                                    transitionSpec = {
+                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(170, easing = FastOutSlowInEasing))
+                                    },
+                                    label = "home_tab_transition"
+                                ) { activeTab ->
+                                    when (activeTab) {
                                     HomeTab.PICTURES -> {
                                         PicturesTabScreen(
                                             sections = timelineSections,
@@ -485,11 +516,13 @@ private fun OneGalleryApp(
                                             },
                                             onShareSelected = {
                                                 val selectedItems = activeMedia.filter { it.id in selectedIds }
-                                                Formatters.shareMediaItems(
-                                                    context = context,
-                                                    items = selectedItems,
-                                                    stripLocation = settings.stripLocationOnShare
-                                                )
+                                                uiScope.launch {
+                                                    Formatters.shareMediaItemsAsync(
+                                                        context = context,
+                                                        items = selectedItems,
+                                                        stripLocation = settings.stripLocationOnShare
+                                                    )
+                                                }
                                                 viewModel.clearSelection()
                                             },
                                             onDeleteSelected = {
@@ -560,6 +593,7 @@ private fun OneGalleryApp(
                                             onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) }
                                         )
                                     }
+                                }
                                 }
                             }
                         }
@@ -713,11 +747,23 @@ private fun OneGalleryApp(
                 onUpdateTags = { item, tagsCsv ->
                     viewModel.updateTags(item.id, tagsCsv)
                 },
-                onShare = { item, stripOverride ->
-                    Formatters.shareMediaItems(
+                onShare = { item, stripOverride, captionText, captionStyle ->
+                    uiScope.launch {
+                        Formatters.shareMediaItemsAsync(
+                            context = context,
+                            items = listOf(item),
+                            stripLocation = stripOverride ?: settings.stripLocationOnShare,
+                            captionText = captionText,
+                            captionStyle = captionStyle
+                        )
+                    }
+                },
+                onShareStyledTextOnly = { rawText, style, label ->
+                    Formatters.shareStyledText(
                         context = context,
-                        items = listOf(item),
-                        stripLocation = stripOverride ?: settings.stripLocationOnShare
+                        rawText = rawText,
+                        style = style,
+                        metadataLabel = label
                     )
                 },
                 onMoveToAlbum = { item ->
@@ -949,11 +995,13 @@ private fun OneGalleryApp(
         item = longPressedPreviewItem,
         onDismiss = { longPressedPreviewItem = null },
         onShare = { item ->
-            Formatters.shareMediaItems(
-                context = context,
-                items = listOf(item),
-                stripLocation = settings.stripLocationOnShare
-            )
+            uiScope.launch {
+                Formatters.shareMediaItemsAsync(
+                    context = context,
+                    items = listOf(item),
+                    stripLocation = settings.stripLocationOnShare
+                )
+            }
         },
         onToggleFavorite = { item ->
             viewModel.toggleFavorite(listOf(item.id), !item.isFavorite)

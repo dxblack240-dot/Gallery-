@@ -189,14 +189,15 @@ class GalleryRepository(
                 onProgress = onProgress
             ).getOrThrow()
 
-            val inspected = MediaInspector.inspectAndPersistUri(
-                context = context,
-                uri = savedUri,
-                copyToPrivateStorage = false,
-                albumId = primaryItem.albumId,
-                originalSourceUri = if (config.mergeUris.size <= 1) primaryItem.uriString else null
-            )
-            dao.insertSingleMedia(inspected)
+            val inspected = withContext(Dispatchers.IO) {
+                MediaInspector.inspectAndPersistUri(
+                    context = context,
+                    uri = savedUri,
+                    copyToPrivateStorage = false,
+                    albumId = primaryItem.albumId,
+                    originalSourceUri = if (config.mergeUris.size <= 1) primaryItem.uriString else null
+                ).also { dao.insertSingleMedia(it) }
+            }
             inspected
         }
     }
@@ -298,32 +299,32 @@ class GalleryRepository(
             copies.size
         }
 
-    suspend fun updateTags(mediaId: String, tagsCsv: String) {
+    suspend fun updateTags(mediaId: String, tagsCsv: String) = withContext(Dispatchers.IO) {
         dao.updateTags(mediaId, tagsCsv)
     }
 
-    suspend fun toggleFavorite(ids: List<String>, favorite: Boolean) {
+    suspend fun toggleFavorite(ids: List<String>, favorite: Boolean) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) dao.setFavorite(ids, favorite)
     }
 
-    suspend fun moveToTrash(ids: List<String>) {
+    suspend fun moveToTrash(ids: List<String>) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) dao.moveToTrash(ids, System.currentTimeMillis())
     }
 
-    suspend fun restoreFromTrash(ids: List<String>) {
+    suspend fun restoreFromTrash(ids: List<String>) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) dao.restoreFromTrash(ids)
     }
 
-    suspend fun deletePermanently(ids: List<String>) {
+    suspend fun deletePermanently(ids: List<String>) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) dao.deletePermanently(ids)
     }
 
-    suspend fun emptyTrash() {
+    suspend fun emptyTrash() = withContext(Dispatchers.IO) {
         dao.emptyTrash()
     }
 
-    suspend fun purgeExpiredTrashIfEnabled(autoPurgeEnabled: Boolean) {
-        if (!autoPurgeEnabled) return
+    suspend fun purgeExpiredTrashIfEnabled(autoPurgeEnabled: Boolean) = withContext(Dispatchers.IO) {
+        if (!autoPurgeEnabled) return@withContext
         val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
         dao.purgeExpiredTrash(System.currentTimeMillis() - thirtyDaysMs)
     }
@@ -395,44 +396,46 @@ class GalleryRepository(
         VaultCryptoEngine.clearUnlockedTempFiles(context)
     }
 
-    suspend fun assignAlbum(ids: List<String>, albumId: String?) {
+    suspend fun assignAlbum(ids: List<String>, albumId: String?) = withContext(Dispatchers.IO) {
         if (ids.isNotEmpty()) dao.assignAlbum(ids, albumId)
     }
 
-    suspend fun createAlbum(name: String): Result<AlbumEntity> = runCatching {
-        val trimmed = name.trim()
-        require(trimmed.isNotEmpty()) { "Nama album tidak boleh kosong." }
-        val album = AlbumEntity(
-            id = UUID.randomUUID().toString(),
-            name = trimmed,
-            createdAtMs = System.currentTimeMillis()
-        )
-        dao.insertAlbum(album)
-        album
+    suspend fun createAlbum(name: String): Result<AlbumEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = name.trim()
+            require(trimmed.isNotEmpty()) { "Nama album tidak boleh kosong." }
+            val album = AlbumEntity(
+                id = UUID.randomUUID().toString(),
+                name = trimmed,
+                createdAtMs = System.currentTimeMillis()
+            )
+            dao.insertAlbum(album)
+            album
+        }
     }
 
-    suspend fun renameAlbum(albumId: String, newName: String) {
+    suspend fun renameAlbum(albumId: String, newName: String) = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
         if (trimmed.isNotEmpty()) dao.renameAlbum(albumId, trimmed)
     }
 
-    suspend fun setAlbumPinned(albumId: String, pinned: Boolean) {
+    suspend fun setAlbumPinned(albumId: String, pinned: Boolean) = withContext(Dispatchers.IO) {
         dao.setAlbumPinned(albumId, pinned)
     }
 
-    suspend fun setAlbumHidden(albumId: String, hidden: Boolean) {
+    suspend fun setAlbumHidden(albumId: String, hidden: Boolean) = withContext(Dispatchers.IO) {
         dao.setAlbumHidden(albumId, hidden)
     }
 
-    suspend fun mergeAlbums(sourceAlbumId: String, targetAlbumId: String, deleteSource: Boolean) {
-        if (sourceAlbumId == targetAlbumId) return
+    suspend fun mergeAlbums(sourceAlbumId: String, targetAlbumId: String, deleteSource: Boolean) = withContext(Dispatchers.IO) {
+        if (sourceAlbumId == targetAlbumId) return@withContext
         dao.mergeAlbums(sourceAlbumId, targetAlbumId)
         if (deleteSource) {
             dao.deleteAlbum(sourceAlbumId)
         }
     }
 
-    suspend fun deleteAlbum(albumId: String) {
+    suspend fun deleteAlbum(albumId: String) = withContext(Dispatchers.IO) {
         dao.clearAlbumFromMedia(albumId)
         dao.deleteAlbum(albumId)
     }
@@ -488,7 +491,7 @@ class GalleryRepository(
         archiveName: String,
         passphrase: String,
         onProgress: (Int, Int, String) -> Unit
-    ): Result<CloudRestoreSummary> {
+    ): Result<CloudRestoreSummary> = withContext(Dispatchers.IO) {
         val activeHashes = dao.getAllActiveMediaSnapshot()
             .mapNotNull { it.sha256Hash.takeIf { h -> h.isNotBlank() } }
             .toSet()
@@ -520,7 +523,7 @@ class GalleryRepository(
                 )
             )
         }
-        return result
+        result
     }
 
     // Preferences

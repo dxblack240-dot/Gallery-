@@ -83,7 +83,7 @@ data class AudioExportResult(
 )
 
 @OptIn(UnstableApi::class)
-private class VideoSharpenEffect(
+private data class VideoSharpenEffect(
     private val sharpness: Float
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
@@ -172,6 +172,59 @@ private class VideoSharpenShaderProgram(
 object VideoEditorEngine {
 
     @OptIn(UnstableApi::class)
+    fun buildPreviewVideoEffects(
+        filterMode: VideoFilterMode,
+        brightness: Float,
+        contrast: Float,
+        sharpness: Float,
+        rotationDegrees: Int
+    ): List<Effect> = buildList {
+        if (rotationDegrees != 0) {
+            add(
+                ScaleAndRotateTransformation.Builder()
+                    .setRotationDegrees(rotationDegrees.toFloat())
+                    .build()
+            )
+        }
+        when (filterMode) {
+            VideoFilterMode.NONE -> Unit
+            VideoFilterMode.MONO -> add(RgbFilter.createGrayscaleFilter())
+            VideoFilterMode.NOIR -> {
+                add(RgbFilter.createGrayscaleFilter())
+                add(Contrast(0.36f))
+            }
+            VideoFilterMode.INVERT -> add(RgbFilter.createInvertedFilter())
+            VideoFilterMode.VIVID -> add(HslAdjustment.Builder().adjustSaturation(40f).build())
+            VideoFilterMode.WARM_CINEMA -> add(
+                HslAdjustment.Builder().adjustHue(-8f).adjustSaturation(-15f).build()
+            )
+            VideoFilterMode.GOLDEN -> {
+                add(HslAdjustment.Builder().adjustHue(-6f).adjustSaturation(18f).build())
+                add(Contrast(0.08f))
+            }
+            VideoFilterMode.COOL_MINT -> add(
+                HslAdjustment.Builder().adjustHue(14f).adjustSaturation(10f).build()
+            )
+            VideoFilterMode.TEAL_DEEP -> {
+                add(HslAdjustment.Builder().adjustHue(20f).adjustSaturation(-12f).build())
+                add(Contrast(0.16f))
+            }
+            VideoFilterMode.PASTEL -> add(
+                HslAdjustment.Builder().adjustSaturation(-22f).adjustLightness(12f).build()
+            )
+        }
+        if (kotlin.math.abs(brightness) > 0.02f) {
+            add(Brightness(brightness.coerceIn(-0.8f, 0.8f)))
+        }
+        if (kotlin.math.abs(contrast) > 0.02f) {
+            add(Contrast(contrast.coerceIn(-0.8f, 0.8f)))
+        }
+        if (sharpness > 0.02f) {
+            add(VideoSharpenEffect(sharpness))
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     suspend fun exportEditedOrMergedVideo(
         context: Context,
         primaryUri: Uri,
@@ -188,49 +241,15 @@ object VideoEditorEngine {
             val sourceUris = if (config.mergeUris.size > 1) config.mergeUris else listOf(primaryUri)
 
             val videoEffects = buildList<Effect> {
-                if (config.rotationDegrees != 0) {
-                    add(
-                        ScaleAndRotateTransformation.Builder()
-                            .setRotationDegrees(config.rotationDegrees.toFloat())
-                            .build()
+                addAll(
+                    buildPreviewVideoEffects(
+                        filterMode = config.filterMode,
+                        brightness = config.brightness,
+                        contrast = config.contrast,
+                        sharpness = config.sharpness,
+                        rotationDegrees = config.rotationDegrees
                     )
-                }
-                when (config.filterMode) {
-                    VideoFilterMode.NONE -> Unit
-                    VideoFilterMode.MONO -> add(RgbFilter.createGrayscaleFilter())
-                    VideoFilterMode.NOIR -> {
-                        add(RgbFilter.createGrayscaleFilter())
-                        add(Contrast(0.36f))
-                    }
-                    VideoFilterMode.INVERT -> add(RgbFilter.createInvertedFilter())
-                    VideoFilterMode.VIVID -> add(HslAdjustment.Builder().adjustSaturation(40f).build())
-                    VideoFilterMode.WARM_CINEMA -> add(
-                        HslAdjustment.Builder().adjustHue(-8f).adjustSaturation(-15f).build()
-                    )
-                    VideoFilterMode.GOLDEN -> {
-                        add(HslAdjustment.Builder().adjustHue(-6f).adjustSaturation(18f).build())
-                        add(Contrast(0.08f))
-                    }
-                    VideoFilterMode.COOL_MINT -> add(
-                        HslAdjustment.Builder().adjustHue(14f).adjustSaturation(10f).build()
-                    )
-                    VideoFilterMode.TEAL_DEEP -> {
-                        add(HslAdjustment.Builder().adjustHue(20f).adjustSaturation(-12f).build())
-                        add(Contrast(0.16f))
-                    }
-                    VideoFilterMode.PASTEL -> add(
-                        HslAdjustment.Builder().adjustSaturation(-22f).adjustLightness(12f).build()
-                    )
-                }
-                if (kotlin.math.abs(config.brightness) > 0.02f) {
-                    add(Brightness(config.brightness.coerceIn(-0.8f, 0.8f)))
-                }
-                if (kotlin.math.abs(config.contrast) > 0.02f) {
-                    add(Contrast(config.contrast.coerceIn(-0.8f, 0.8f)))
-                }
-                if (config.sharpness > 0.02f) {
-                    add(VideoSharpenEffect(config.sharpness))
-                }
+                )
                 config.compression.targetHeight?.let { h ->
                     add(Presentation.createForHeight(h))
                 }

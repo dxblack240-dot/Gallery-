@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -21,6 +22,7 @@ import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.CornerStyle
 import com.example.ui.util.Formatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,9 +32,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@Immutable
 data class AlbumSummary(
     val id: String,
     val name: String,
@@ -43,6 +47,7 @@ data class AlbumSummary(
     val isHidden: Boolean = false
 )
 
+@Immutable
 data class StoryCollection(
     val id: String,
     val title: String,
@@ -58,6 +63,7 @@ sealed interface CloudSyncUiState {
     data class Error(val message: String) : CloudSyncUiState
 }
 
+@Immutable
 data class TimelineSection(
     val header: String,
     val items: List<MediaItemEntity>
@@ -129,7 +135,9 @@ class GalleryViewModel(
         val hiddenIds = albums.filter { it.isHidden }.map { it.id }.toSet()
         val unhidden = if (prefs.showHiddenAlbums) media else media.filter { it.albumId !in hiddenIds }
         sortMediaList(unhidden, prefs.sortOrder)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val filteredTimelineSections: StateFlow<List<TimelineSection>> = combine(
         visibleActiveMedia,
@@ -140,7 +148,9 @@ class GalleryViewModel(
         val filtered = filterAndSearchMedia(items, filter, query)
         filtered.groupBy { Formatters.formatTimelineHeader(it.dateTakenMs, prefs.groupingMode) }
             .map { (header, groupItems) -> TimelineSection(header = header, items = groupItems) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val albumSummaries: StateFlow<List<AlbumSummary>> = combine(
         userAlbums,
@@ -203,22 +213,30 @@ class GalleryViewModel(
                 )
             }
         smart + custom
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val storyCollections: StateFlow<List<StoryCollection>> = combine(
         visibleActiveMedia,
         userAlbums
     ) { media, _ ->
         buildStories(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val duplicateGroups: StateFlow<List<List<MediaItemEntity>>> = combine(activeMedia) { (media) ->
         MediaAnalyzerEngine.findDuplicateGroups(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     val blurryPhotos: StateFlow<List<MediaItemEntity>> = combine(activeMedia) { (media) ->
         MediaAnalyzerEngine.findBlurryPhotos(media)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
 
     init {
         viewModelScope.launch {

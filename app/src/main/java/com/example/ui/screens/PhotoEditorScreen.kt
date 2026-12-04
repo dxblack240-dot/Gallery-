@@ -5,12 +5,20 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,9 +27,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -30,9 +40,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -73,12 +83,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +102,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -98,11 +111,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -120,6 +137,7 @@ import com.example.data.media.StickerOverlayItem
 import com.example.data.media.SubjectMaskExtractor
 import com.example.data.media.SubjectMaskResult
 import com.example.data.media.TextOverlayItem
+import com.example.data.media.TextOverlayStyle
 import com.example.data.model.MediaItemEntity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -173,10 +191,13 @@ fun PhotoEditorScreen(
     var brushWidthNorm by remember { mutableFloatStateOf(0.02f) }
     val activeStrokePoints = remember { mutableStateListOf<Pair<Float, Float>>() }
 
-    // Text dialog state
+    // Text dialog & selected overlay state
     var showAddTextDialog by remember { mutableStateOf(false) }
     var newTextDraft by remember { mutableStateOf("") }
     var newTextColor by remember { mutableStateOf(Color.White) }
+    var newTextStyle by remember { mutableStateOf(TextOverlayStyle.CLASSIC) }
+    var newTextScale by remember { mutableFloatStateOf(1f) }
+    var selectedOverlayId by remember { mutableStateOf<String?>(null) }
 
     val colorMatrix = remember(params) {
         ColorMatrix(PhotoEditorEngine.buildCombinedColorMatrix(params).array)
@@ -240,6 +261,7 @@ fun PhotoEditorScreen(
                 scale = 1f
             )
             params = params.copy(stickerOverlays = params.stickerOverlays + newSticker)
+            selectedOverlayId = newSticker.id
         }
     }
 
@@ -355,20 +377,27 @@ fun PhotoEditorScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TextButton(onClick = onCancel, enabled = !isSaving) {
+            TextButton(
+                onClick = onCancel,
+                enabled = !isSaving,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
                 Text("Batal", color = Color.White)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     onClick = runSmartAutoEnhance,
                     enabled = !isSaving && !isAutoAnalyzing,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (params.autoEnhanceApplied) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.testTag("editor_auto_enhance_btn")
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("editor_auto_enhance_btn")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         if (isAutoAnalyzing) {
                             CircularProgressIndicator(
@@ -393,8 +422,12 @@ fun PhotoEditorScreen(
                     }
                 }
                 IconButton(
-                    onClick = { params = PhotoEditParams() },
-                    enabled = !isSaving
+                    onClick = {
+                        params = PhotoEditParams()
+                        selectedOverlayId = null
+                    },
+                    enabled = !isSaving,
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Filled.RestartAlt, contentDescription = "Reset", tint = Color.White)
                 }
@@ -428,41 +461,49 @@ fun PhotoEditorScreen(
             contentAlignment = Alignment.Center
         ) {
             val cropRatio = params.cropRatio.ratio
+            val currentBrushColor by rememberUpdatedState(brushColor)
+            val currentBrushMosaic by rememberUpdatedState(brushIsMosaic)
+            val currentBrushWidth by rememberUpdatedState(brushWidthNorm)
             BoxWithConstraints(
                 modifier = Modifier
                     .then(if (cropRatio != null) Modifier.aspectRatio(cropRatio) else Modifier.fillMaxSize())
                     .clip(RoundedCornerShape(12.dp))
-                    .pointerInput(selectedTab, brushIsMosaic, brushColor, brushWidthNorm) {
+                    .then(
                         if (selectedTab == 3) {
-                            detectDragGestures(
-                                onDragStart = { startOffset ->
-                                    activeStrokePoints.clear()
-                                    val nx = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    val ny = (startOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    activeStrokePoints.add(nx to ny)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                    activeStrokePoints.add(nx to ny)
-                                },
-                                onDragEnd = {
-                                    if (activeStrokePoints.isNotEmpty()) {
-                                        val committed = DrawStroke(
-                                            points = activeStrokePoints.toList(),
-                                            colorArgb = brushColor.toArgb(),
-                                            strokeWidthNorm = brushWidthNorm,
-                                            isMosaic = brushIsMosaic
-                                        )
-                                        params = params.copy(drawStrokes = params.drawStrokes + committed)
+                            Modifier.pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragStart = { startOffset ->
+                                        selectedOverlayId = null
                                         activeStrokePoints.clear()
-                                    }
-                                },
-                                onDragCancel = { activeStrokePoints.clear() }
-                            )
+                                        val nx = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        val ny = (startOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        activeStrokePoints.add(nx to ny)
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        activeStrokePoints.add(nx to ny)
+                                    },
+                                    onDragEnd = {
+                                        if (activeStrokePoints.isNotEmpty()) {
+                                            val committed = DrawStroke(
+                                                points = activeStrokePoints.toList(),
+                                                colorArgb = currentBrushColor.toArgb(),
+                                                strokeWidthNorm = currentBrushWidth,
+                                                isMosaic = currentBrushMosaic
+                                            )
+                                            params = params.copy(drawStrokes = params.drawStrokes + committed)
+                                            activeStrokePoints.clear()
+                                        }
+                                    },
+                                    onDragCancel = { activeStrokePoints.clear() }
+                                )
+                            }
+                        } else {
+                            Modifier
                         }
-                    },
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 val canvasW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -570,113 +611,179 @@ fun PhotoEditorScreen(
                 }
 
                 // Draggable Sticker Overlays (Emoji & Manual Custom Image Stickers)
-                val density = LocalDensity.current
+                val latestCanvasW by rememberUpdatedState(canvasW)
+                val latestCanvasH by rememberUpdatedState(canvasH)
                 params.stickerOverlays.forEach { sticker ->
-                    val sizePx = with(density) { (72.dp * sticker.scale).toPx() }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset {
-                                IntOffset(
-                                    x = (sticker.xNorm * canvasW - sizePx / 2f).roundToInt(),
-                                    y = (sticker.yNorm * canvasH - sizePx / 2f).roundToInt()
+                    key(sticker.id) {
+                        val currentSticker by rememberUpdatedState(sticker)
+                        var stickerBoxSize by remember { mutableStateOf(IntSize.Zero) }
+                        val isSelected = selectedOverlayId == sticker.id
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .onSizeChanged { stickerBoxSize = it }
+                                .offset {
+                                    IntOffset(
+                                        x = (sticker.xNorm * canvasW - stickerBoxSize.width / 2f).roundToInt(),
+                                        y = (sticker.yNorm * canvasH - stickerBoxSize.height / 2f).roundToInt()
+                                    )
+                                }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(1.5.dp, Color(0xFFC8A97E), RoundedCornerShape(12.dp))
+                                    } else {
+                                        Modifier
+                                    }
                                 )
-                            }
-                            .pointerInput(sticker.id) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val nextX = (sticker.xNorm + dragAmount.x / canvasW).coerceIn(0.05f, 0.95f)
-                                    val nextY = (sticker.yNorm + dragAmount.y / canvasH).coerceIn(0.05f, 0.95f)
-                                    params = params.copy(
-                                        stickerOverlays = params.stickerOverlays.map {
-                                            if (it.id == sticker.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                .pointerInput(sticker.id) {
+                                    detectTapGestures {
+                                        selectedOverlayId = sticker.id
+                                    }
+                                }
+                                .pointerInput(sticker.id) {
+                                    detectDragGestures(
+                                        onDragStart = { selectedOverlayId = sticker.id },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val cur = currentSticker
+                                            val nextX = (cur.xNorm + dragAmount.x / latestCanvasW).coerceIn(0.05f, 0.95f)
+                                            val nextY = (cur.yNorm + dragAmount.y / latestCanvasH).coerceIn(0.05f, 0.95f)
+                                            params = params.copy(
+                                                stickerOverlays = params.stickerOverlays.map {
+                                                    if (it.id == cur.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                                }
+                                            )
                                         }
                                     )
                                 }
-                            }
-                    ) {
-                        if (!sticker.customImageUri.isNullOrBlank()) {
-                            AsyncImage(
-                                model = sticker.customImageUri,
-                                imageLoader = imageLoader,
-                                contentDescription = "Stiker Kustom",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size((72.dp * sticker.scale))
-                            )
-                        } else if (!sticker.emoji.isNullOrBlank()) {
-                            Text(
-                                text = sticker.emoji,
-                                fontSize = (46 * sticker.scale).sp
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                params = params.copy(
-                                    stickerOverlays = params.stickerOverlays.filterNot { it.id == sticker.id }
-                                )
-                            },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .size(20.dp)
-                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
                         ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "Hapus stiker",
-                                tint = Color.White,
-                                modifier = Modifier.padding(3.dp)
-                            )
+                            if (!sticker.customImageUri.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = sticker.customImageUri,
+                                    imageLoader = imageLoader,
+                                    contentDescription = "Stiker Kustom",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size((72.dp * sticker.scale))
+                                )
+                            } else if (!sticker.emoji.isNullOrBlank()) {
+                                Text(
+                                    text = sticker.emoji,
+                                    fontSize = (46 * sticker.scale).sp
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.TopEnd,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 12.dp, y = (-12).dp)
+                                    .clickable {
+                                        params = params.copy(
+                                            stickerOverlays = params.stickerOverlays.filterNot { it.id == sticker.id }
+                                        )
+                                        if (selectedOverlayId == sticker.id) selectedOverlayId = null
+                                    }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.78f),
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Hapus stiker",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // Draggable Text Overlays
+                // Draggable Text Overlays (fixed drag tracking + dynamic centering + 7 styles)
                 params.textOverlays.forEach { txt ->
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset {
-                                IntOffset(
-                                    x = (txt.xNorm * canvasW - 70).roundToInt(),
-                                    y = (txt.yNorm * canvasH - 28).roundToInt()
+                    key(txt.id) {
+                        val currentTxt by rememberUpdatedState(txt)
+                        var textBoxSize by remember { mutableStateOf(IntSize.Zero) }
+                        val isSelected = selectedOverlayId == txt.id
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .onSizeChanged { textBoxSize = it }
+                                .offset {
+                                    IntOffset(
+                                        x = (txt.xNorm * canvasW - textBoxSize.width / 2f).roundToInt(),
+                                        y = (txt.yNorm * canvasH - textBoxSize.height / 2f).roundToInt()
+                                    )
+                                }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(1.5.dp, Color(0xFFC8A97E), RoundedCornerShape(14.dp))
+                                    } else {
+                                        Modifier
+                                    }
                                 )
-                            }
-                            .pointerInput(txt.id) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val nextX = (txt.xNorm + dragAmount.x / canvasW).coerceIn(0.08f, 0.92f)
-                                    val nextY = (txt.yNorm + dragAmount.y / canvasH).coerceIn(0.08f, 0.92f)
-                                    params = params.copy(
-                                        textOverlays = params.textOverlays.map {
-                                            if (it.id == txt.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                .pointerInput(txt.id) {
+                                    detectTapGestures {
+                                        selectedOverlayId = txt.id
+                                    }
+                                }
+                                .pointerInput(txt.id) {
+                                    detectDragGestures(
+                                        onDragStart = { selectedOverlayId = txt.id },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val cur = currentTxt
+                                            val nextX = (cur.xNorm + dragAmount.x / latestCanvasW).coerceIn(0.05f, 0.95f)
+                                            val nextY = (cur.yNorm + dragAmount.y / latestCanvasH).coerceIn(0.05f, 0.95f)
+                                            params = params.copy(
+                                                textOverlays = params.textOverlays.map {
+                                                    if (it.id == cur.id) it.copy(xNorm = nextX, yNorm = nextY) else it
+                                                }
+                                            )
                                         }
                                     )
                                 }
-                            }
-                            .background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = txt.text,
-                                color = Color(txt.colorArgb),
-                                fontSize = (22 * txt.scale).sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "Hapus teks",
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable {
-                                        params = params.copy(
-                                            textOverlays = params.textOverlays.filterNot { it.id == txt.id }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(4.dp)
+                            ) {
+                                StyledTextOverlayContent(
+                                    text = txt.text,
+                                    colorArgb = txt.colorArgb,
+                                    scale = txt.scale,
+                                    style = txt.style
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clickable {
+                                            params = params.copy(
+                                                textOverlays = params.textOverlays.filterNot { it.id == txt.id }
+                                            )
+                                            if (selectedOverlayId == txt.id) selectedOverlayId = null
+                                        }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Hapus teks",
+                                            tint = Color.White,
+                                            modifier = Modifier.padding(4.dp)
                                         )
                                     }
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -749,7 +856,15 @@ fun PhotoEditorScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                    },
+                    label = "editor_tab_transition"
+                ) { tabIndex ->
+                    when (tabIndex) {
                     0 -> {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -937,20 +1052,27 @@ fun PhotoEditorScreen(
                                 }
                             }
                             if (!brushIsMosaic) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    EDITOR_COLORS.forEach { col ->
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    items(EDITOR_COLORS) { col ->
                                         Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .size(28.dp)
+                                                .size(48.dp)
                                                 .clip(CircleShape)
-                                                .background(col)
-                                                .border(
-                                                    width = if (brushColor == col) 2.5.dp else 1.dp,
-                                                    color = if (brushColor == col) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
-                                                    shape = CircleShape
-                                                )
                                                 .clickable { brushColor = col }
-                                        )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(col)
+                                                    .border(
+                                                        width = if (brushColor == col) 2.5.dp else 1.dp,
+                                                        color = if (brushColor == col) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -972,7 +1094,8 @@ fun PhotoEditorScreen(
                                         showAddTextDialog = true
                                     },
                                     label = { Text("+ Teks") },
-                                    leadingIcon = { Icon(Icons.Filled.TextFields, null, Modifier.size(16.dp)) }
+                                    leadingIcon = { Icon(Icons.Filled.TextFields, null, Modifier.size(16.dp)) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                 )
                                 FilterChip(
                                     selected = false,
@@ -983,7 +1106,9 @@ fun PhotoEditorScreen(
                                     },
                                     label = { Text("+ Stiker Manual") },
                                     leadingIcon = { Icon(Icons.Filled.AddPhotoAlternate, null, Modifier.size(16.dp)) },
-                                    modifier = Modifier.testTag("add_manual_sticker_btn")
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("add_manual_sticker_btn")
                                 )
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -992,21 +1117,57 @@ fun PhotoEditorScreen(
                                         onClick = {
                                             val next = StickerOverlayItem(emoji = emoji)
                                             params = params.copy(stickerOverlays = params.stickerOverlays + next)
+                                            selectedOverlayId = next.id
                                         },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = Color.White.copy(alpha = 0.09f)
+                                        color = Color.White.copy(alpha = 0.09f),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text(
-                                            text = emoji,
-                                            fontSize = 24.sp,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(text = emoji, fontSize = 24.sp)
+                                        }
                                     }
                                 }
                             }
-                            if (params.stickerOverlays.isNotEmpty() || params.textOverlays.isNotEmpty()) {
+                            val selectedSticker = params.stickerOverlays.firstOrNull { it.id == selectedOverlayId }
+                            val selectedText = params.textOverlays.firstOrNull { it.id == selectedOverlayId }
+                            if (selectedSticker != null) {
+                                EditorSlider("Ukuran Stiker", selectedSticker.scale, 0.55f..2.2f) { newScale ->
+                                    params = params.copy(
+                                        stickerOverlays = params.stickerOverlays.map {
+                                            if (it.id == selectedSticker.id) it.copy(scale = newScale) else it
+                                        }
+                                    )
+                                }
+                            } else if (selectedText != null) {
+                                EditorSlider("Ukuran Teks", selectedText.scale, 0.65f..2.2f) { newScale ->
+                                    params = params.copy(
+                                        textOverlays = params.textOverlays.map {
+                                            if (it.id == selectedText.id) it.copy(scale = newScale) else it
+                                        }
+                                    )
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(TextOverlayStyle.entries) { styleOpt ->
+                                        FilterChip(
+                                            selected = selectedText.style == styleOpt,
+                                            onClick = {
+                                                params = params.copy(
+                                                    textOverlays = params.textOverlays.map {
+                                                        if (it.id == selectedText.id) it.copy(style = styleOpt) else it
+                                                    }
+                                                )
+                                            },
+                                            label = { Text(styleOpt.label) }
+                                        )
+                                    }
+                                }
+                            } else if (params.stickerOverlays.isNotEmpty() || params.textOverlays.isNotEmpty()) {
                                 Text(
-                                    text = "Geser stiker atau teks pada foto untuk memindahkan posisi.",
+                                    text = "Ketuk & geser stiker atau teks di foto untuk memindahkan atau mengatur ukuran.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.65f)
                                 )
@@ -1092,6 +1253,7 @@ fun PhotoEditorScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -1102,6 +1264,21 @@ fun PhotoEditorScreen(
             title = { Text("Tambah Teks ke Foto") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF15171E))
+                            .padding(vertical = 12.dp, horizontal = 8.dp)
+                    ) {
+                        StyledTextOverlayContent(
+                            text = newTextDraft.ifBlank { "Pratinjau Gaya Teks" },
+                            colorArgb = newTextColor.toArgb(),
+                            scale = newTextScale.coerceIn(0.7f, 1.35f),
+                            style = newTextStyle
+                        )
+                    }
                     OutlinedTextField(
                         value = newTextDraft,
                         onValueChange = { newTextDraft = it },
@@ -1109,20 +1286,46 @@ fun PhotoEditorScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EDITOR_COLORS.forEach { col ->
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(col)
-                                    .border(
-                                        width = if (newTextColor == col) 2.5.dp else 1.dp,
-                                        color = if (newTextColor == col) MaterialTheme.colorScheme.primary else Color.Gray,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { newTextColor = col }
+                    Text("Gaya Teks", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(TextOverlayStyle.entries) { styleOpt ->
+                            FilterChip(
+                                selected = newTextStyle == styleOpt,
+                                onClick = { newTextStyle = styleOpt },
+                                label = { Text(styleOpt.label) }
                             )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ukuran", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(64.dp))
+                        Slider(
+                            value = newTextScale,
+                            onValueChange = { newTextScale = it },
+                            valueRange = 0.7f..1.8f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(EDITOR_COLORS) { col ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { newTextColor = col }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(col)
+                                        .border(
+                                            width = if (newTextColor == col) 2.5.dp else 1.dp,
+                                            color = if (newTextColor == col) MaterialTheme.colorScheme.primary else Color.Gray,
+                                            shape = CircleShape
+                                        )
+                                )
+                            }
                         }
                     }
                 }
@@ -1132,12 +1335,14 @@ fun PhotoEditorScreen(
                     onClick = {
                         val trimmed = newTextDraft.trim()
                         if (trimmed.isNotEmpty()) {
-                            params = params.copy(
-                                textOverlays = params.textOverlays + TextOverlayItem(
-                                    text = trimmed,
-                                    colorArgb = newTextColor.toArgb()
-                                )
+                            val item = TextOverlayItem(
+                                text = trimmed,
+                                colorArgb = newTextColor.toArgb(),
+                                scale = newTextScale,
+                                style = newTextStyle
                             )
+                            params = params.copy(textOverlays = params.textOverlays + item)
+                            selectedOverlayId = item.id
                         }
                         showAddTextDialog = false
                     }
@@ -1147,6 +1352,130 @@ fun PhotoEditorScreen(
                 TextButton(onClick = { showAddTextDialog = false }) { Text("Batal") }
             }
         )
+    }
+}
+
+@Composable
+private fun StyledTextOverlayContent(
+    text: String,
+    colorArgb: Int,
+    scale: Float,
+    style: TextOverlayStyle
+) {
+    val baseColor = Color(colorArgb)
+    val fontSize = (22 * scale).sp
+    when (style) {
+        TextOverlayStyle.CLASSIC -> {
+            Text(
+                text = text,
+                color = baseColor,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    shadow = Shadow(color = Color.Black.copy(alpha = 0.65f), offset = Offset(1f, 2f), blurRadius = 6f)
+                ),
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        TextOverlayStyle.EDITORIAL_SERIF -> {
+            Text(
+                text = text,
+                color = baseColor,
+                fontSize = fontSize,
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(
+                    shadow = Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(1f, 2f), blurRadius = 8f)
+                ),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        TextOverlayStyle.TYPEWRITER -> {
+            Text(
+                text = text,
+                color = baseColor,
+                fontSize = (19 * scale).sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .background(Color(0xD6121212), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+        TextOverlayStyle.PILL_DARK -> {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xDF121212),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+            ) {
+                Text(
+                    text = text,
+                    color = baseColor,
+                    fontSize = (20 * scale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+        TextOverlayStyle.PILL_GOLD -> {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFFC8A97E)
+            ) {
+                Text(
+                    text = text,
+                    color = Color(0xFF121212),
+                    fontSize = (20 * scale).sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+        TextOverlayStyle.OUTLINE -> {
+            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                val outlineColor = Color.Black.copy(alpha = 0.92f)
+                listOf(
+                    Offset(-1.5f, 0f),
+                    Offset(1.5f, 0f),
+                    Offset(0f, -1.5f),
+                    Offset(0f, 1.5f)
+                ).forEach { off ->
+                    Text(
+                        text = text,
+                        color = outlineColor,
+                        fontSize = fontSize,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.offset { IntOffset(off.x.roundToInt(), off.y.roundToInt()) }
+                    )
+                }
+                Text(
+                    text = text,
+                    color = baseColor,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+        TextOverlayStyle.NEON_GLOW -> {
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    shadow = Shadow(
+                        color = if (baseColor == Color.White) Color(0xFFC8A97E) else baseColor,
+                        offset = Offset.Zero,
+                        blurRadius = 20f
+                    )
+                ),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
     }
 }
 
@@ -1164,7 +1493,9 @@ private fun EditorTabItem(
         onClick = onClick,
         text = { Text(label) },
         icon = { Icon(icon, null, modifier = Modifier.size(18.dp)) },
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag(tag)
     )
 }
 

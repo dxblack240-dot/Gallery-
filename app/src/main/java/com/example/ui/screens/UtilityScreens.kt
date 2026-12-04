@@ -152,7 +152,11 @@ fun TrashScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                items(trashedItems, key = { it.id }) { item ->
+                items(
+                    items = trashedItems,
+                    key = { it.id },
+                    contentType = { if (it.isVideo) "video_tile" else "photo_tile" }
+                ) { item ->
                     MediaThumbnailTile(
                         item = item,
                         isSelectionMode = false,
@@ -411,7 +415,11 @@ fun VaultScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                items(lockedItems, key = { it.id }) { item ->
+                items(
+                    items = lockedItems,
+                    key = { it.id },
+                    contentType = { if (it.isVideo) "video_tile" else "photo_tile" }
+                ) { item ->
                     MediaThumbnailTile(
                         item = item,
                         displayUriOverride = decryptedUriMap[item.id],

@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -61,9 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -100,16 +99,17 @@ fun MediaThumbnailTile(
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     val cornerDp = LocalEditorialCornerDp.current
     val tileShape = RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp))
-    val scale by animateFloatAsState(
-        targetValue = if (isSelected) 0.90f else 1f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "tile_scale"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "tile_border"
-    )
+    val scale = if (isSelectionMode) {
+        val animated by animateFloatAsState(
+            targetValue = if (isSelected) 0.90f else 1f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "tile_scale"
+        )
+        animated
+    } else {
+        1f
+    }
+    val selectedBorderColor = MaterialTheme.colorScheme.primary
 
     val effectiveUri = displayUriOverride ?: item.uriString
 
@@ -127,12 +127,12 @@ fun MediaThumbnailTile(
         val request = remember(effectiveUri, item.isVideo) {
             ImageRequest.Builder(context)
                 .data(effectiveUri)
-                .size(360)
+                .size(320)
                 .allowRgb565(true)
                 .apply {
                     if (item.isVideo) videoFrameMillis(800)
                 }
-                .crossfade(true)
+                .crossfade(false)
                 .build()
         }
 
@@ -143,10 +143,13 @@ fun MediaThumbnailTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .scale(scale)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .then(
                     if (isSelected) {
-                        Modifier.border(2.5.dp, borderColor, tileShape)
+                        Modifier.border(2.5.dp, selectedBorderColor, tileShape)
                     } else Modifier
                 )
         )

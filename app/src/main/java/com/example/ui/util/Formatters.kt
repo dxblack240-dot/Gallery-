@@ -8,6 +8,8 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.example.data.model.MediaItemEntity
 import com.example.data.model.TimelineGroupingMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -15,22 +17,34 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-object Formatters {
-    private val fullDateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
-    private val groupDateFormat = SimpleDateFormat("EEEE, dd MMM yyyy", Locale("id", "ID"))
-    private val monthYearFormat = SimpleDateFormat("MMMM yyyy", Locale("id", "ID"))
-    private val yearOnlyFormat = SimpleDateFormat("yyyy", Locale("id", "ID"))
-    private val shortDateFormat = SimpleDateFormat("dd MMM yyyy", Locale("id", "ID"))
+enum class TextShareStyle(val label: String) {
+    POLOS("Polos"),
+    KUTIPAN_EDITORIAL("Kutipan"),
+    KAPSUL_ARTISTIK("Bingkai"),
+    CATATAN_LENSA("Catatan")
+}
 
-    fun formatDateTime(ms: Long): String = fullDateFormat.format(Date(ms))
+object Formatters {
+    private fun threadLocalFormat(pattern: String): ThreadLocal<SimpleDateFormat> =
+        object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat = SimpleDateFormat(pattern, Locale("id", "ID"))
+        }
+
+    private val fullDateFormat = threadLocalFormat("dd MMM yyyy, HH:mm")
+    private val groupDateFormat = threadLocalFormat("EEEE, dd MMM yyyy")
+    private val monthYearFormat = threadLocalFormat("MMMM yyyy")
+    private val yearOnlyFormat = threadLocalFormat("yyyy")
+    private val shortDateFormat = threadLocalFormat("dd MMM yyyy")
+
+    fun formatDateTime(ms: Long): String = fullDateFormat.get()!!.format(Date(ms))
 
     fun formatTimelineHeader(
         ms: Long,
         mode: TimelineGroupingMode = TimelineGroupingMode.DAY
     ): String {
         return when (mode) {
-            TimelineGroupingMode.YEAR -> yearOnlyFormat.format(Date(ms))
-            TimelineGroupingMode.MONTH -> monthYearFormat.format(Date(ms))
+            TimelineGroupingMode.YEAR -> yearOnlyFormat.get()!!.format(Date(ms))
+            TimelineGroupingMode.MONTH -> monthYearFormat.get()!!.format(Date(ms))
             TimelineGroupingMode.DAY -> {
                 val nowCal = Calendar.getInstance()
                 val itemCal = Calendar.getInstance().apply { timeInMillis = ms }
@@ -42,8 +56,8 @@ object Formatters {
                 when {
                     sameYear && todayDoy == itemDoy -> "Hari Ini"
                     sameYear && todayDoy - 1 == itemDoy -> "Kemarin"
-                    sameYear -> groupDateFormat.format(Date(ms))
-                    else -> monthYearFormat.format(Date(ms))
+                    sameYear -> groupDateFormat.get()!!.format(Date(ms))
+                    else -> monthYearFormat.get()!!.format(Date(ms))
                 }
             }
         }
@@ -51,9 +65,9 @@ object Formatters {
 
     fun formatFastScrollLabel(ms: Long, mode: TimelineGroupingMode): String {
         return when (mode) {
-            TimelineGroupingMode.YEAR -> yearOnlyFormat.format(Date(ms))
-            TimelineGroupingMode.MONTH -> monthYearFormat.format(Date(ms))
-            TimelineGroupingMode.DAY -> shortDateFormat.format(Date(ms))
+            TimelineGroupingMode.YEAR -> yearOnlyFormat.get()!!.format(Date(ms))
+            TimelineGroupingMode.MONTH -> monthYearFormat.get()!!.format(Date(ms))
+            TimelineGroupingMode.DAY -> shortDateFormat.get()!!.format(Date(ms))
         }
     }
 
@@ -90,33 +104,86 @@ object Formatters {
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: fallback
     }
 
-    fun shareMediaItems(
+    fun formatStyledShareText(
+        rawText: String,
+        style: TextShareStyle,
+        metadataLabel: String? = null
+    ): String {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return ""
+        val footer = metadataLabel?.takeIf { it.isNotBlank() }?.let { "\n\n— $it" }.orEmpty()
+        return when (style) {
+            TextShareStyle.POLOS -> "$clean$footer"
+            TextShareStyle.KUTIPAN_EDITORIAL -> "“$clean”$footer\n✦ Dibagikan dari One Gallery"
+            TextShareStyle.KAPSUL_ARTISTIK -> "╭──────────────╮\n  $clean\n╰──────────────╯$footer"
+            TextShareStyle.CATATAN_LENSA -> "✦ $clean ✦${metadataLabel?.takeIf { it.isNotBlank() }?.let { "\n📷 $it" }.orEmpty()}"
+        }
+    }
+
+    fun shareStyledText(
+        context: Context,
+        rawText: String,
+        style: TextShareStyle,
+        metadataLabel: String? = null,
+        title: String = "Bagikan Teks"
+    ) {
+        val formatted = formatStyledShareText(rawText, style, metadataLabel)
+        if (formatted.isBlank()) return
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, formatted)
+        }
+        val chooser = Intent.createChooser(intent, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    suspend fun shareMediaItemsAsync(
         context: Context,
         items: List<MediaItemEntity>,
-        stripLocation: Boolean = false
+        stripLocation: Boolean = false,
+        captionText: String? = null,
+        captionStyle: TextShareStyle = TextShareStyle.KUTIPAN_EDITORIAL
     ) {
         if (items.isEmpty()) return
-        val shareUris = items.mapNotNull { item ->
-            val rawUri = Uri.parse(item.uriString)
-            if (stripLocation && !item.isVideo) {
-                createLocationStrippedShareUri(context, rawUri, item.displayName)
-                    ?: toShareableUri(context, rawUri)
-            } else {
-                toShareableUri(context, rawUri)
+        val shareUris = withContext(Dispatchers.IO) {
+            items.mapNotNull { item ->
+                val rawUri = Uri.parse(item.uriString)
+                if (stripLocation && !item.isVideo) {
+                    createLocationStrippedShareUri(context, rawUri, item.displayName)
+                        ?: toShareableUri(context, rawUri)
+                } else {
+                    toShareableUri(context, rawUri)
+                }
             }
         }
         if (shareUris.isEmpty()) return
+
+        val styledCaption = captionText?.takeIf { it.isNotBlank() }?.let {
+            formatStyledShareText(
+                rawText = it,
+                style = captionStyle,
+                metadataLabel = items.firstOrNull()?.cameraModel
+            )
+        }
 
         val intent = if (shareUris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
                 type = items.first().mimeType.ifBlank { "*/*" }
                 putExtra(Intent.EXTRA_STREAM, shareUris.first())
+                if (!styledCaption.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, styledCaption)
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "*/*"
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(shareUris))
+                if (!styledCaption.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, styledCaption)
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
