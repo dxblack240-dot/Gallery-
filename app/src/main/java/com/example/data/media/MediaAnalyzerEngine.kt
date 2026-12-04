@@ -216,7 +216,10 @@ object MediaAnalyzerEngine {
             while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) {
                 sample *= 2
             }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         }.getOrNull()
     }

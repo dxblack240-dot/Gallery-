@@ -219,9 +219,6 @@ fun PhotoEditorScreen(
                 )
                 if (analysisBmp != null) {
                     val plan = PhotoAutoEnhancer.computeAutoEnhance(analysisBmp)
-                    if (existing == null && analysisBmp !== previewBaseBitmap) {
-                        analysisBmp.recycle()
-                    }
                     params = params.copy(
                         brightness = plan.brightness,
                         contrast = plan.contrast,
@@ -268,9 +265,7 @@ fun PhotoEditorScreen(
     DisposableEffect(Unit) {
         onDispose {
             renderedPreviewImage = null
-            previewBaseBitmap?.recycle()
             previewBaseBitmap = null
-            customBgBitmap?.recycle()
             customBgBitmap = null
         }
     }
@@ -284,7 +279,6 @@ fun PhotoEditorScreen(
         params.cropRatio
     ) {
         if (!params.hasPixelPipelineEffects) {
-            previewBaseBitmap?.recycle()
             previewBaseBitmap = null
             subjectMask = null
             renderedPreviewImage = null
@@ -298,15 +292,13 @@ fun PhotoEditorScreen(
             flipHorizontal = params.flipHorizontal,
             cropRatio = params.cropRatio
         )
-        val old = previewBaseBitmap
         previewBaseBitmap = base
-        if (old != null && old !== base) old.recycle()
         subjectMask = null
     }
 
     LaunchedEffect(previewBaseBitmap, params.requiresMask) {
         val base = previewBaseBitmap
-        if (base == null || !params.requiresMask || subjectMask != null) return@LaunchedEffect
+        if (base == null || base.isRecycled || !params.requiresMask || subjectMask != null) return@LaunchedEffect
 
         isExtractingMask = true
         subjectMask = SubjectMaskExtractor.extractMask(base, context)
@@ -314,13 +306,10 @@ fun PhotoEditorScreen(
     }
 
     LaunchedEffect(params.customBackgroundUri) {
-        val nextBg = PhotoEditorEngine.loadCustomBackgroundBitmap(
+        customBgBitmap = PhotoEditorEngine.loadCustomBackgroundBitmap(
             context = context,
             uriString = params.customBackgroundUri
         )
-        val oldBg = customBgBitmap
-        customBgBitmap = nextBg
-        if (oldBg != null && oldBg !== nextBg) oldBg.recycle()
     }
 
     LaunchedEffect(
@@ -358,7 +347,9 @@ fun PhotoEditorScreen(
             maskResult = subjectMask,
             customBackgroundBitmap = customBgBitmap
         )
-        renderedPreviewImage = rendered.asImageBitmap()
+        if (rendered != null && !rendered.isRecycled) {
+            renderedPreviewImage = rendered.asImageBitmap()
+        }
         isRenderingEffects = false
     }
 

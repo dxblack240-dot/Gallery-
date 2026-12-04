@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import com.example.data.media.GalleryImageLoader
 import com.example.data.media.MlKitStorageCompat
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,11 @@ import java.io.File
 class OneGalleryApplication : Application(), ComponentCallbacks2 {
 
     private val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        MlKitStorageCompat.prepare(base)
+    }
 
     override fun onCreate() {
         super.onCreate()

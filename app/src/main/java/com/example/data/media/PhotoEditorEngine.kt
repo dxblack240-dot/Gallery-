@@ -578,14 +578,18 @@ object PhotoEditorEngine {
         params: PhotoEditParams,
         maskResult: SubjectMaskResult?,
         customBackgroundBitmap: Bitmap?
-    ): Bitmap = withContext(Dispatchers.Default) {
-        applyPixelPipeline(
-            source = baseBitmap,
-            params = params,
-            maskResult = maskResult,
-            customBgBitmap = customBackgroundBitmap,
-            applyColorFilter = true
-        )
+    ): Bitmap? = withContext(Dispatchers.Default) {
+        if (baseBitmap.isRecycled) return@withContext null
+        val safeBg = customBackgroundBitmap?.takeUnless { it.isRecycled }
+        runCatching {
+            applyPixelPipeline(
+                source = baseBitmap,
+                params = params,
+                maskResult = maskResult,
+                customBgBitmap = safeBg,
+                applyColorFilter = true
+            )
+        }.getOrNull()
     }
 
     suspend fun renderAndSaveCopy(

@@ -37,7 +37,21 @@ object SubjectMaskExtractor {
         if (context != null) {
             MlKitStorageCompat.prepare(context)
         }
-        val workBitmap = ensureArgb8888(sourceBitmap)
+        if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
+            return@withContext SubjectMaskResult(
+                mask = FloatArray(0),
+                width = 0,
+                height = 0,
+                sourceLabel = "Fokus Subjek"
+            )
+        }
+        val workBitmap = ensureOwnedArgb8888(sourceBitmap)
+            ?: return@withContext SubjectMaskResult(
+                mask = FloatArray(0),
+                width = 0,
+                height = 0,
+                sourceLabel = "Fokus Subjek"
+            )
         val w = workBitmap.width
         val h = workBitmap.height
 
@@ -224,9 +238,11 @@ object SubjectMaskExtractor {
         return out
     }
 
-    private fun ensureArgb8888(bitmap: Bitmap): Bitmap {
-        return if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap
-        else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+    private fun ensureOwnedArgb8888(bitmap: Bitmap): Bitmap? {
+        return runCatching {
+            if (bitmap.isRecycled) null
+            else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull()
     }
 
     private suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { cont ->

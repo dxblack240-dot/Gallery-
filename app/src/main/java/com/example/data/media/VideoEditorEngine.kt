@@ -134,7 +134,7 @@ private class VideoSharpenShaderProgram(
     }
 
     companion object {
-        private const val VERTEX_SHADER = """
+        private val VERTEX_SHADER = """
             #version 100
             attribute vec4 aFramePosition;
             varying vec2 vTexSamplingCoord;
@@ -142,10 +142,10 @@ private class VideoSharpenShaderProgram(
               gl_Position = aFramePosition;
               vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
             }
-        """
+        """.trimIndent()
 
         // 5-tap edge-coring Unsharp Mask shader so crisp edges stand out without amplifying grain
-        private const val FRAGMENT_SHADER = """
+        private val FRAGMENT_SHADER = """
             #version 100
             precision mediump float;
             uniform sampler2D uTexSampler;
@@ -165,7 +165,7 @@ private class VideoSharpenShaderProgram(
               vec3 outRgb = clamp(center.rgb + detail * (uSharpness * 1.45 * gate), 0.0, 1.0);
               gl_FragColor = vec4(outRgb, center.a);
             }
-        """
+        """.trimIndent()
     }
 }
 
