@@ -42,6 +42,8 @@ object MediaAnalyzerEngine {
             )
         }
 
+        MlKitStorageCompat.prepare(context)
+
         val uri = Uri.parse(item.uriString)
         val bitmap = decodeScaledBitmap(context, uri, maxDim = 480)
             ?: return@withContext MediaAnalysisResult("", "", 0, item.blurScore)
@@ -53,35 +55,47 @@ object MediaAnalyzerEngine {
         var labelsCsv = ""
         var detectedText = ""
 
-        try {
-            val faceOpts = FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .build()
-            val faceClient = FaceDetection.getClient(faceOpts)
-            faceCount = runCatching {
-                faceClient.process(inputImage).awaitTask().size
-            }.getOrDefault(0)
-            runCatching { faceClient.close() }
-
-            val labelClient = ImageLabeling.getClient(
+        val faceClient = runCatching {
+            FaceDetection.getClient(
+                FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .build()
+            )
+        }.getOrNull()
+        val labelClient = runCatching {
+            ImageLabeling.getClient(
                 ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build()
             )
-            labelsCsv = runCatching {
-                labelClient.process(inputImage).awaitTask()
-                    .take(8)
-                    .joinToString(", ") { it.text }
-            }.getOrDefault("")
-            runCatching { labelClient.close() }
+        }.getOrNull()
+        val textClient = runCatching {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }.getOrNull()
 
-            val textClient = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            detectedText = runCatching {
-                textClient.process(inputImage).awaitTask().text
-                    .replace('\n', ' ')
-                    .trim()
-                    .take(320)
-            }.getOrDefault("")
-            runCatching { textClient.close() }
+        try {
+            if (faceClient != null) {
+                faceCount = runCatching {
+                    faceClient.process(inputImage).awaitTask().size
+                }.getOrDefault(0)
+            }
+            if (labelClient != null) {
+                labelsCsv = runCatching {
+                    labelClient.process(inputImage).awaitTask()
+                        .take(8)
+                        .joinToString(", ") { it.text }
+                }.getOrDefault("")
+            }
+            if (textClient != null) {
+                detectedText = runCatching {
+                    textClient.process(inputImage).awaitTask().text
+                        .replace('\n', ' ')
+                        .trim()
+                        .take(320)
+                }.getOrDefault("")
+            }
         } finally {
+            runCatching { faceClient?.close() }
+            runCatching { labelClient?.close() }
+            runCatching { textClient?.close() }
             bitmap.recycle()
         }
 
@@ -91,6 +105,89 @@ object MediaAnalyzerEngine {
             faceCount = faceCount,
             blurScore = blurScore
         )
+    }
+
+    suspend fun analyzeBatch(
+        context: Context,
+        items: List<MediaItemEntity>,
+        onItemAnalyzed: suspend (item: MediaItemEntity, result: MediaAnalysisResult, index: Int, total: Int) -> Unit
+    ): Int = withContext(Dispatchers.Default) {
+        if (items.isEmpty()) return@withContext 0
+        MlKitStorageCompat.prepare(context)
+
+        val faceClient = runCatching {
+            FaceDetection.getClient(
+                FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .build()
+            )
+        }.getOrNull()
+        val labelClient = runCatching {
+            ImageLabeling.getClient(
+                ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build()
+            )
+        }.getOrNull()
+        val textClient = runCatching {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }.getOrNull()
+
+        var count = 0
+        try {
+            items.forEachIndexed { idx, item ->
+                val result = if (item.isVideo || item.mediaFormat == MediaFormat.SVG) {
+                    MediaAnalysisResult(
+                        labelsCsv = if (item.isVideo) "Video" else "Vektor",
+                        detectedText = "",
+                        faceCount = 0,
+                        blurScore = item.blurScore
+                    )
+                } else {
+                    val uri = Uri.parse(item.uriString)
+                    val bitmap = decodeScaledBitmap(context, uri, maxDim = 480)
+                    if (bitmap == null) {
+                        MediaAnalysisResult("", "", 0, item.blurScore)
+                    } else {
+                        try {
+                            val blurScore = MediaInspector.computeBlurScore(context, uri)
+                            val inputImage = InputImage.fromBitmap(bitmap, 0)
+                            val faceCount = if (faceClient != null) {
+                                runCatching { faceClient.process(inputImage).awaitTask().size }.getOrDefault(0)
+                            } else 0
+                            val labelsCsv = if (labelClient != null) {
+                                runCatching {
+                                    labelClient.process(inputImage).awaitTask()
+                                        .take(8)
+                                        .joinToString(", ") { it.text }
+                                }.getOrDefault("")
+                            } else ""
+                            val detectedText = if (textClient != null) {
+                                runCatching {
+                                    textClient.process(inputImage).awaitTask().text
+                                        .replace('\n', ' ')
+                                        .trim()
+                                        .take(320)
+                                }.getOrDefault("")
+                            } else ""
+                            MediaAnalysisResult(
+                                labelsCsv = labelsCsv,
+                                detectedText = detectedText,
+                                faceCount = faceCount,
+                                blurScore = blurScore
+                            )
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                }
+                count++
+                onItemAnalyzed(item, result, idx + 1, items.size)
+            }
+        } finally {
+            runCatching { faceClient?.close() }
+            runCatching { labelClient?.close() }
+            runCatching { textClient?.close() }
+        }
+        count
     }
 
     fun findDuplicateGroups(items: List<MediaItemEntity>): List<List<MediaItemEntity>> {

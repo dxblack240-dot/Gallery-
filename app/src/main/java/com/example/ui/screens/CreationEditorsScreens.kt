@@ -145,6 +145,8 @@ fun VideoEditorScreen(
     }
     var isPlaying by remember { mutableStateOf(false) }
 
+    var hasAppliedVideoEffects by remember { mutableStateOf(false) }
+
     LaunchedEffect(speed, muteAudio) {
         exoPlayer.setPlaybackSpeed(speed)
         exoPlayer.volume = if (muteAudio) 0f else 1f
@@ -159,9 +161,15 @@ fun VideoEditorScreen(
             sharpness = sharpness,
             rotationDegrees = rotationDegrees
         )
-        exoPlayer.setVideoEffects(previewEffects)
-        if (!exoPlayer.isPlaying) {
-            exoPlayer.seekTo(exoPlayer.currentPosition)
+        if (previewEffects.isEmpty() && !hasAppliedVideoEffects) {
+            return@LaunchedEffect
+        }
+        runCatching {
+            exoPlayer.setVideoEffects(previewEffects)
+            hasAppliedVideoEffects = previewEffects.isNotEmpty()
+            if (!exoPlayer.isPlaying) {
+                exoPlayer.seekTo(exoPlayer.currentPosition)
+            }
         }
     }
 

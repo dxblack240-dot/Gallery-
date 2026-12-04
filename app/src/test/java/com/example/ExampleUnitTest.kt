@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.media.MlKitStorageCompat
 import com.example.data.media.PhotoAutoEnhancer
 import com.example.data.media.PhotoFilterPreset
 import com.example.data.media.TextOverlayStyle
@@ -11,6 +12,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class ExampleUnitTest {
 
@@ -106,6 +109,20 @@ class ExampleUnitTest {
 
         val lens = Formatters.formatStyledShareText("Momen Emas", TextShareStyle.CATATAN_LENSA, "50mm")
         assertTrue(lens.contains("✦ Momen Emas ✦") && lens.contains("50mm"))
+    }
+
+    @Test
+    fun mlKitStorageCompat_createsAccelerationDirectoryAndAnalyticsFile() {
+        val tempRoot = Files.createTempDirectory("mlkit_test_").toFile()
+        try {
+            MlKitStorageCompat.prepareInFilesDir(tempRoot)
+            val accelDir = File(tempRoot, "com.google.mlkit.acceleration")
+            val storeFile = File(accelDir, "com.google.perception.acceleration_analytics_storage_v2.")
+            assertTrue(accelDir.exists() && accelDir.isDirectory)
+            assertTrue(storeFile.exists() && storeFile.isFile)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }
 

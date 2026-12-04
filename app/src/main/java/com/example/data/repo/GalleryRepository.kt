@@ -82,9 +82,7 @@ class GalleryRepository(
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): Int = withContext(Dispatchers.IO) {
         val candidates = items.filter { !it.isVideo }
-        var analyzedCount = 0
-        candidates.forEachIndexed { idx, item ->
-            val analysis = MediaAnalyzerEngine.analyzeImageItem(context, item)
+        MediaAnalyzerEngine.analyzeBatch(context, candidates) { item, analysis, idx, total ->
             dao.updateAnalysisMetadata(
                 id = item.id,
                 labelsCsv = analysis.labelsCsv,
@@ -92,10 +90,8 @@ class GalleryRepository(
                 faceCount = analysis.faceCount,
                 blurScore = analysis.blurScore
             )
-            analyzedCount++
-            onProgress(idx + 1, candidates.size)
+            onProgress(idx, total)
         }
-        analyzedCount
     }
 
     suspend fun saveEditedPhoto(

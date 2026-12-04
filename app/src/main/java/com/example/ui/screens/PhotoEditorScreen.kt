@@ -309,7 +309,7 @@ fun PhotoEditorScreen(
         if (base == null || !params.requiresMask || subjectMask != null) return@LaunchedEffect
 
         isExtractingMask = true
-        subjectMask = SubjectMaskExtractor.extractMask(base)
+        subjectMask = SubjectMaskExtractor.extractMask(base, context)
         isExtractingMask = false
     }
 

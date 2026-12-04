@@ -3,9 +3,23 @@ package com.example
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.example.data.media.GalleryImageLoader
+import com.example.data.media.MlKitStorageCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class OneGalleryApplication : Application(), ComponentCallbacks2 {
+
+    private val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        appIoScope.launch {
+            MlKitStorageCompat.prepare(this@OneGalleryApplication)
+        }
+    }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

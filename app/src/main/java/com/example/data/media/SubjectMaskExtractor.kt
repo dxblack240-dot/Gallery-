@@ -1,12 +1,15 @@
 package com.example.data.media
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,7 +30,13 @@ data class SubjectMaskResult(
 
 object SubjectMaskExtractor {
 
-    suspend fun extractMask(sourceBitmap: Bitmap): SubjectMaskResult = withContext(Dispatchers.Default) {
+    suspend fun extractMask(
+        sourceBitmap: Bitmap,
+        context: Context? = null
+    ): SubjectMaskResult = withContext(Dispatchers.Default) {
+        if (context != null) {
+            MlKitStorageCompat.prepare(context)
+        }
         val workBitmap = ensureArgb8888(sourceBitmap)
         val w = workBitmap.width
         val h = workBitmap.height
@@ -71,11 +80,12 @@ object SubjectMaskExtractor {
     }
 
     private suspend fun trySubjectSegmentation(bitmap: Bitmap): FloatArray? {
-        val options = SubjectSegmenterOptions.Builder()
-            .enableForegroundConfidenceMask()
-            .build()
-        val segmenter = SubjectSegmentation.getClient(options)
+        var segmenter: SubjectSegmenter? = null
         return try {
+            val options = SubjectSegmenterOptions.Builder()
+                .enableForegroundConfidenceMask()
+                .build()
+            segmenter = SubjectSegmentation.getClient(options)
             val result = segmenter.process(InputImage.fromBitmap(bitmap, 0)).awaitTask()
             val floatBuffer = result.foregroundConfidenceMask ?: return null
             floatBuffer.rewind()
@@ -85,16 +95,17 @@ object SubjectMaskExtractor {
         } catch (_: Throwable) {
             null
         } finally {
-            runCatching { segmenter.close() }
+            runCatching { segmenter?.close() }
         }
     }
 
     private suspend fun trySelfieSegmentation(bitmap: Bitmap): FloatArray? {
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-            .build()
-        val segmenter = Segmentation.getClient(options)
+        var segmenter: Segmenter? = null
         return try {
+            val options = SelfieSegmenterOptions.Builder()
+                .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+                .build()
+            segmenter = Segmentation.getClient(options)
             val segMask = segmenter.process(InputImage.fromBitmap(bitmap, 0)).awaitTask()
             val byteBuffer = segMask.buffer
             byteBuffer.rewind()
@@ -114,7 +125,7 @@ object SubjectMaskExtractor {
         } catch (_: Throwable) {
             null
         } finally {
-            runCatching { segmenter.close() }
+            runCatching { segmenter?.close() }
         }
     }
 

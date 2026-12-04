@@ -608,7 +608,7 @@ object PhotoEditorEngine {
             )
 
             val maskResult = if (params.requiresMask) {
-                SubjectMaskExtractor.extractMask(cropped)
+                SubjectMaskExtractor.extractMask(cropped, context)
             } else {
                 null
             }
