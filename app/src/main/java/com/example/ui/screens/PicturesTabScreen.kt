@@ -167,8 +167,13 @@ fun PicturesTabScreen(
     val currentDateBubble by remember(flatGridItems, groupingMode) {
         derivedStateOf {
             val firstIdx = gridState.firstVisibleItemIndex.coerceIn(0, (flatGridItems.size - 1).coerceAtLeast(0))
-            val item = flatGridItems.getOrNull(firstIdx)
-                ?: flatGridItems.drop(firstIdx).firstOrNull { it != null }
+            // Tanpa drop(): hindari alokasi list O(N) di setiap perubahan indeks scroll
+            var item = flatGridItems.getOrNull(firstIdx)
+            var probe = firstIdx
+            while (item == null && probe < flatGridItems.size) {
+                item = flatGridItems[probe]
+                probe++
+            }
             item?.let { Formatters.formatFastScrollLabel(it.dateTakenMs, groupingMode) } ?: ""
         }
     }

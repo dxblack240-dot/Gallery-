@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -75,6 +76,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -131,6 +137,7 @@ import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.theme.OneGalleryTheme
 import com.example.ui.util.Formatters
 import com.example.ui.util.TextShareStyle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -390,11 +397,27 @@ private fun OneGalleryApp(
     ) {
         composable<GalleryRoute.Home> {
             var currentTabIndex by rememberSaveable { mutableIntStateOf(0) }
+            // Bitmask tab yang sudah pernah disusun (bit0=Foto, bit1=Album, bit2=Cerita).
+            // Tab yang sudah disusun TIDAK dibuang lagi, jadi pindah tab hanya mengubah alpha (murah).
+            var visitedTabsMask by rememberSaveable { mutableIntStateOf(1) }
             val currentTab = HomeTab.entries[currentTabIndex.coerceIn(0, 2)]
             var isCapsuleVisible by remember { mutableStateOf(true) }
 
-            LaunchedEffect(currentTabIndex) {
-                isCapsuleVisible = true
+            val selectHomeTab: (Int) -> Unit = remember {
+                { idx ->
+                    val safe = idx.coerceIn(0, 2)
+                    visitedTabsMask = visitedTabsMask or (1 shl safe)
+                    isCapsuleVisible = true
+                    currentTabIndex = safe
+                }
+            }
+
+            // Siapkan tab lain di latar belakang saat idle supaya ketukan pertama tidak menyusun dari nol.
+            LaunchedEffect(Unit) {
+                delay(900)
+                visitedTabsMask = visitedTabsMask or 2
+                delay(700)
+                visitedTabsMask = visitedTabsMask or 4
             }
 
             if (selectedIds.isNotEmpty() && currentTab == HomeTab.PICTURES) {
@@ -448,7 +471,7 @@ private fun OneGalleryApp(
                                             selected = selected,
                                             onClick = {
                                                 if (tab == HomeTab.MENU) showMenuSheet = true
-                                                else currentTabIndex = index
+                                                else selectHomeTab(index)
                                             },
                                             icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
                                             label = { Text(tab.label) },
@@ -464,16 +487,8 @@ private fun OneGalleryApp(
                                     .fillMaxHeight()
                                     .nestedScroll(capsuleScrollConnection)
                             ) {
-                                AnimatedContent(
-                                    targetState = currentTab,
-                                    transitionSpec = {
-                                        fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                            fadeOut(tween(170, easing = FastOutSlowInEasing))
-                                    },
-                                    label = "home_tab_transition"
-                                ) { activeTab ->
-                                    when (activeTab) {
-                                    HomeTab.PICTURES -> {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if ((visitedTabsMask and 1) != 0) KeepAliveHomeTab(active = currentTab == HomeTab.PICTURES) {
                                         PicturesTabScreen(
                                             sections = timelineSections,
                                             allActiveMedia = activeMedia,
@@ -556,7 +571,7 @@ private fun OneGalleryApp(
                                         )
                                     }
 
-                                    HomeTab.ALBUMS -> {
+                                    if ((visitedTabsMask and 2) != 0) KeepAliveHomeTab(active = currentTab == HomeTab.ALBUMS) {
                                         AlbumsTabScreen(
                                             albums = albumSummaries,
                                             userAlbums = userAlbums,
@@ -586,7 +601,7 @@ private fun OneGalleryApp(
                                         )
                                     }
 
-                                    HomeTab.STORIES, HomeTab.MENU -> {
+                                    if ((visitedTabsMask and 4) != 0) KeepAliveHomeTab(active = currentTab == HomeTab.STORIES) {
                                         StoriesTabScreen(
                                             activeMedia = activeMedia,
                                             stories = storyCollections,
@@ -623,7 +638,6 @@ private fun OneGalleryApp(
                                         )
                                     }
                                 }
-                                }
                             }
                         }
                     }
@@ -636,12 +650,12 @@ private fun OneGalleryApp(
                         FloatingCapsuleBottomBar(
                             items = navItems,
                             selectedIndex = if (showMenuSheet) 3 else currentTabIndex,
-                            visible = isCapsuleVisible && selectedIds.isEmpty() && longPressedPreviewItem == null,
+                            visibleProvider = { isCapsuleVisible && selectedIds.isEmpty() && longPressedPreviewItem == null },
                             onSelectIndex = { idx ->
                                 if (idx == 3) {
                                     showMenuSheet = true
                                 } else {
-                                    currentTabIndex = idx
+                                    selectHomeTab(idx)
                                 }
                             },
                             modifier = Modifier.align(Alignment.BottomCenter)
@@ -1364,5 +1378,46 @@ private fun QuickInfoRow(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(0.62f)
         )
+    }
+}
+
+
+/**
+ * Menjaga tab tetap hidup di komposisi. Tab non-aktif hanya disembunyikan lewat alpha (fase Draw),
+ * disembunyikan dari aksesibilitas dan tidak menerima sentuhan. Posisi scroll & gambar tetap terjaga.
+ */
+@Composable
+private fun KeepAliveHomeTab(
+    active: Boolean,
+    content: @Composable () -> Unit
+) {
+    val tabAlpha by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "home_tab_alpha"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .graphicsLayer { alpha = tabAlpha }
+            .then(
+                if (active) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clearAndSetSemantics { }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                }
+            )
+    ) {
+        content()
     }
 }

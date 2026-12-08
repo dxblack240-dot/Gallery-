@@ -55,6 +55,9 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      // APK debug dari CI dipakai harian: matikan flag debuggable supaya Compose tidak lambat
+      // (runtime verification ART pada build debuggable membuat scroll & pindah tab patah-patah).
+      isDebuggable = false
     }
   }
   compileOptions {

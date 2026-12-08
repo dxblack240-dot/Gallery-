@@ -75,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -116,12 +118,12 @@ private val SmoothTransitionSpec = tween<Float>(durationMillis = 230, easing = F
 fun FloatingCapsuleBottomBar(
     items: List<EditorialNavItem>,
     selectedIndex: Int,
-    visible: Boolean,
+    visibleProvider: () -> Boolean,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        visible = visible,
+        visible = visibleProvider(),
         enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
             slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
         exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
@@ -137,38 +139,43 @@ fun FloatingCapsuleBottomBar(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 6.dp,
-                shadowElevation = 14.dp,
+                shadowElevation = 10.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .widthIn(max = 460.dp)
                     .fillMaxWidth()
                     .height(64.dp)
             ) {
-                BoxWithConstraints(
+                // Tanpa BoxWithConstraints (subcomposition): lebar diukur sekali via onSizeChanged,
+                // pil indikator digeser murni di fase Draw lewat graphicsLayer.
+                var rowWidthPx by remember { mutableIntStateOf(0) }
+                val itemCount = items.size.coerceAtLeast(1)
+                val targetIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                val indicatorIndex by animateFloatAsState(
+                    targetValue = targetIndex.toFloat(),
+                    animationSpec = SmoothTransitionSpec,
+                    label = "capsule_pill_slide"
+                )
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(6.dp)
+                        .onSizeChanged { rowWidthPx = it.width }
                 ) {
-                    val density = LocalDensity.current
-                    val tabWidth = maxWidth / items.size.coerceAtLeast(1)
-                    val tabWidthPx = with(density) { tabWidth.toPx() }
-                    val targetIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-                    val indicatorTranslationPx by animateFloatAsState(
-                        targetValue = tabWidthPx * targetIndex,
-                        animationSpec = SmoothTransitionSpec,
-                        label = "capsule_pill_slide"
-                    )
-
                     // GPU-accelerated sliding soft indicator pill
                     Box(
                         modifier = Modifier
-                            .graphicsLayer { translationX = indicatorTranslationPx }
-                            .width(tabWidth)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .fillMaxWidth(1f / itemCount)
+                            .graphicsLayer {
+                                translationX = indicatorIndex * (rowWidthPx.toFloat() / itemCount)
+                            }
+                            .background(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                RoundedCornerShape(26.dp)
+                            )
                     )
 
                     Row(

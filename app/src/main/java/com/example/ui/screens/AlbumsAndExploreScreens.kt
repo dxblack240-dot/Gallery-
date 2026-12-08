@@ -78,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,7 @@ import com.example.R
 import com.example.data.media.GalleryImageLoader
 import com.example.data.model.AlbumEntity
 import com.example.data.model.GallerySortOrder
+import com.example.data.model.MediaFormat
 import com.example.data.model.MediaItemEntity
 import com.example.ui.AlbumSummary
 import com.example.ui.GalleryViewModel
@@ -113,6 +115,8 @@ import com.example.ui.components.EditorialCollapsingTopBar
 import com.example.ui.components.MediaThumbnailTile
 import com.example.ui.theme.LocalEditorialCornerDp
 import com.example.ui.util.Formatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AlbumsTabScreen(
@@ -359,7 +363,7 @@ fun AlbumsTabScreen(
                     )
                     if (availableGroups.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(availableGroups) { existing ->
+                            items(availableGroups, key = { it }, contentType = { "group_chip" }) { existing ->
                                 FilterChip(
                                     selected = groupNameInput == existing,
                                     onClick = { groupNameInput = existing },
@@ -753,14 +757,25 @@ fun StoriesTabScreen(
         }
     }
 
-    val formatGroups = remember(activeMedia) {
-        activeMedia.groupBy { it.mediaFormat }.entries.sortedByDescending { it.value.size }
+    // Perhitungan O(N) dipindah ke Dispatchers.Default agar tidak memblok frame saat tab dibuka.
+    val formatGroups by produceState(
+        initialValue = emptyList<Map.Entry<MediaFormat, List<MediaItemEntity>>>(),
+        key1 = activeMedia
+    ) {
+        value = withContext(Dispatchers.Default) {
+            activeMedia.groupBy { it.mediaFormat }.entries.sortedByDescending { it.value.size }
+        }
     }
-    val cameraGroups = remember(activeMedia) {
-        activeMedia.filter { !it.cameraModel.isNullOrBlank() }
-            .groupBy { it.cameraModel!! }
-            .entries
-            .sortedByDescending { it.value.size }
+    val cameraGroups by produceState(
+        initialValue = emptyList<Map.Entry<String, List<MediaItemEntity>>>(),
+        key1 = activeMedia
+    ) {
+        value = withContext(Dispatchers.Default) {
+            activeMedia.filter { !it.cameraModel.isNullOrBlank() }
+                .groupBy { it.cameraModel!! }
+                .entries
+                .sortedByDescending { it.value.size }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1014,7 +1029,7 @@ fun StoriesTabScreen(
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(formatGroups) { (format, list) ->
+                            items(formatGroups, key = { it.key.name }, contentType = { "format_chip" }) { (format, list) ->
                                 Surface(
                                     onClick = {
                                         val targetAlbum = when {
