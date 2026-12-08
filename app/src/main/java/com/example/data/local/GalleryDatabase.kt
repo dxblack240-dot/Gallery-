@@ -12,7 +12,7 @@ import com.example.data.model.SyncLogEntity
 
 @Database(
     entities = [MediaItemEntity::class, AlbumEntity::class, SyncLogEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class GalleryDatabase : RoomDatabase() {
@@ -38,6 +38,13 @@ abstract class GalleryDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE albums ADD COLUMN groupName TEXT")
+                db.execSQL("ALTER TABLE albums ADD COLUMN isEssential INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): GalleryDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -45,7 +52,7 @@ abstract class GalleryDatabase : RoomDatabase() {
                     GalleryDatabase::class.java,
                     "one_gallery_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -42,17 +42,17 @@ object GalleryImageLoader {
             .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.10)
-                    .weakReferencesEnabled(false)
+                    .maxSizePercent(0.18)
+                    .weakReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("coil_media_cache"))
-                    .maxSizeBytes(35L * 1024L * 1024L)
+                    .maxSizeBytes(80L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
+            .crossfade(150)
             .build()
     }
 }

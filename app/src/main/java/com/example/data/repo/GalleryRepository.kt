@@ -14,6 +14,7 @@ import com.example.data.media.CollageAndGifEngine
 import com.example.data.media.CollageLayoutMode
 import com.example.data.media.MediaAnalyzerEngine
 import com.example.data.media.MediaInspector
+import com.example.data.media.PdfExportEngine
 import com.example.data.media.PhotoEditParams
 import com.example.data.media.PhotoEditorEngine
 import com.example.data.media.VideoEditConfig
@@ -423,6 +424,24 @@ class GalleryRepository(
         dao.setAlbumHidden(albumId, hidden)
     }
 
+    suspend fun setAlbumGroup(albumId: String, groupName: String?) = withContext(Dispatchers.IO) {
+        val cleaned = groupName?.trim()?.takeIf { it.isNotEmpty() }
+        dao.setAlbumGroup(albumId, cleaned)
+    }
+
+    suspend fun setAlbumEssential(albumId: String, essential: Boolean) = withContext(Dispatchers.IO) {
+        dao.setAlbumEssential(albumId, essential)
+    }
+
+    suspend fun exportPhotosToPdf(
+        items: List<MediaItemEntity>,
+        targetPdfUri: Uri,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): Result<Int> {
+        val uris = items.filter { !it.isVideo }.map { Uri.parse(it.uriString) }
+        return PdfExportEngine.exportImagesToPdf(context, uris, targetPdfUri, onProgress)
+    }
+
     suspend fun mergeAlbums(sourceAlbumId: String, targetAlbumId: String, deleteSource: Boolean) = withContext(Dispatchers.IO) {
         if (sourceAlbumId == targetAlbumId) return@withContext
         dao.mergeAlbums(sourceAlbumId, targetAlbumId)
@@ -535,6 +554,8 @@ class GalleryRepository(
     suspend fun setShowHiddenAlbums(enabled: Boolean) = prefs.setShowHiddenAlbums(enabled)
     suspend fun setCloudCompressWebP(enabled: Boolean) = prefs.setCloudCompressWebP(enabled)
     suspend fun setAutoPurgeTrash(enabled: Boolean) = prefs.setAutoPurgeTrash(enabled)
+    suspend fun setAutoPlayMotionPhotos(enabled: Boolean) = prefs.setAutoPlayMotionPhotos(enabled)
+    suspend fun setEssentialAlbumsOnly(enabled: Boolean) = prefs.setEssentialAlbumsOnly(enabled)
     suspend fun setVaultPin(pin: String) = prefs.setVaultPin(pin)
     suspend fun verifyVaultPin(pin: String): Boolean = prefs.verifyVaultPin(pin)
     suspend fun clearVaultPin() = prefs.clearVaultPin()

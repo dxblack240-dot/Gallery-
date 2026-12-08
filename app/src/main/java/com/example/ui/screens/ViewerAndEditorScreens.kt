@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,10 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.BlurCircular
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -132,10 +137,16 @@ fun MediaViewerScreen(
     initialMediaId: String,
     isVaultScope: Boolean,
     startSlideshow: Boolean = false,
+    autoPlayMotionPhotos: Boolean = true,
+    copiedEditPresetAvailable: Boolean = false,
     decryptedUriMap: Map<String, String> = emptyMap(),
     onBack: () -> Unit,
     onToggleFavorite: (MediaItemEntity) -> Unit,
     onEditPhoto: (MediaItemEntity) -> Unit,
+    onRemasterPhoto: (MediaItemEntity) -> Unit = {},
+    onEraseObjectsPhoto: (MediaItemEntity) -> Unit = {},
+    onBackgroundBokehPhoto: (MediaItemEntity) -> Unit = {},
+    onPasteEditsToPhoto: (MediaItemEntity) -> Unit = {},
     onEditVideo: (MediaItemEntity) -> Unit,
     onConvertVideoToAudio: (MediaItemEntity) -> Unit = {},
     onCaptureVideoFrame: (MediaItemEntity, Long) -> Unit,
@@ -163,7 +174,7 @@ fun MediaViewerScreen(
     var showInfoSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isSlideshowPlaying by remember { mutableStateOf(startSlideshow) }
-    var playMotionPhoto by remember(currentItem.id) { mutableStateOf(false) }
+    var playMotionPhoto by remember(currentItem.id, autoPlayMotionPhotos) { mutableStateOf(currentItem.isMotionPhoto && autoPlayMotionPhotos) }
     var showTagsDialog by remember { mutableStateOf(false) }
     var tagsInput by remember(currentItem.id) { mutableStateOf(currentItem.tagsCsv) }
     var showStyledTextShareDialog by remember { mutableStateOf(false) }
@@ -187,6 +198,19 @@ fun MediaViewerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(currentItem.id) {
+                var accumDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { accumDrag = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        accumDrag += dragAmount
+                        if (accumDrag < -72f) {
+                            showInfoSheet = true
+                            accumDrag = 0f
+                        }
+                    }
+                )
+            }
     ) {
         HorizontalPager(
             state = pagerState,
@@ -513,7 +537,58 @@ fun MediaViewerScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Detail, AI & EXIF Media", style = MaterialTheme.typography.titleLarge)
+                Text("Detail, Saran Edit & EXIF", style = MaterialTheme.typography.titleLarge)
+                if (!currentItem.isVideo) {
+                    Text(
+                        text = "Saran Edit Samsung-Style",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            AssistChip(
+                                onClick = {
+                                    showInfoSheet = false
+                                    onRemasterPhoto(currentItem)
+                                },
+                                leadingIcon = { Icon(Icons.Filled.AutoFixHigh, null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(if (currentItem.blurScore < 28f) "Remaster (Perjelas)" else "Remaster Foto") }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = {
+                                    showInfoSheet = false
+                                    onEraseObjectsPhoto(currentItem)
+                                },
+                                leadingIcon = { Icon(Icons.Filled.CleaningServices, null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Hapus Objek") }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = {
+                                    showInfoSheet = false
+                                    onBackgroundBokehPhoto(currentItem)
+                                },
+                                leadingIcon = { Icon(Icons.Filled.BlurCircular, null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(if (currentItem.faceCount > 0) "Efek Potret Bokeh" else "Ganti / Blur Latar") }
+                            )
+                        }
+                        if (copiedEditPresetAvailable) {
+                            item {
+                                AssistChip(
+                                    onClick = {
+                                        showInfoSheet = false
+                                        onPasteEditsToPhoto(currentItem)
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.ContentPaste, null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Tempel Edit") }
+                                )
+                            }
+                        }
+                    }
+                }
                 InfoRow("Nama Berkas", currentItem.displayName)
                 InfoRow("Format / MIME", "${currentItem.mediaFormat.badgeLabel} (${currentItem.mimeType})")
                 InfoRow("Ukuran", Formatters.formatFileSize(currentItem.sizeBytes))

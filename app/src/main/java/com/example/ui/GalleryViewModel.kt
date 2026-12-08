@@ -44,7 +44,9 @@ data class AlbumSummary(
     val coverUri: String?,
     val isSmartVirtual: Boolean,
     val isPinned: Boolean = false,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val groupName: String? = null,
+    val isEssential: Boolean = false
 )
 
 @Immutable
@@ -124,6 +126,9 @@ class GalleryViewModel(
     private val _aiScanProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val aiScanProgress: StateFlow<Pair<Int, Int>?> = _aiScanProgress.asStateFlow()
 
+    private val _copiedEditPreset = MutableStateFlow<PhotoEditParams?>(null)
+    val copiedEditPreset: StateFlow<PhotoEditParams?> = _copiedEditPreset.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -197,7 +202,9 @@ class GalleryViewModel(
             )
         )
 
-        val visibleCustomAlbums = if (prefs.showHiddenAlbums) albums else albums.filter { !it.isHidden }
+        val visibleCustomAlbums = albums
+            .filter { prefs.showHiddenAlbums || !it.isHidden }
+            .filter { !prefs.essentialAlbumsOnly || it.isEssential || it.isPinned }
         val custom = visibleCustomAlbums
             .sortedWith(compareByDescending<AlbumEntity> { it.isPinned }.thenByDescending { it.createdAtMs })
             .map { album ->
@@ -209,10 +216,15 @@ class GalleryViewModel(
                     coverUri = album.coverUriString ?: albumItems.firstOrNull()?.uriString,
                     isSmartVirtual = false,
                     isPinned = album.isPinned,
-                    isHidden = album.isHidden
+                    isHidden = album.isHidden,
+                    groupName = album.groupName,
+                    isEssential = album.isEssential
                 )
             }
-        smart + custom
+        val displayedSmart = if (prefs.essentialAlbumsOnly) {
+            smart.filter { it.id == VIRTUAL_ALL || it.id == VIRTUAL_VIDEOS || it.id == VIRTUAL_FAVORITES }
+        } else smart
+        displayedSmart + custom
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(2000), emptyList())
@@ -433,6 +445,83 @@ class GalleryViewModel(
             repository.deleteAlbum(albumId)
             _messages.tryEmit("Album dihapus (media tetap di Galeri)")
         }
+    }
+
+    fun setAlbumGroup(albumId: String, groupName: String?) {
+        viewModelScope.launch {
+            repository.setAlbumGroup(albumId, groupName)
+            val label = groupName?.trim()?.takeIf { it.isNotEmpty() }
+            _messages.tryEmit(if (label != null) "Album dimasukkan ke grup "$label"" else "Album dikeluarkan dari grup")
+        }
+    }
+
+    fun setAlbumEssential(albumId: String, essential: Boolean) {
+        viewModelScope.launch {
+            repository.setAlbumEssential(albumId, essential)
+            _messages.tryEmit(if (essential) "Ditandai sebagai Album Penting" else "Dihapus dari Album Penting")
+        }
+    }
+
+    fun copyEditPreset(params: PhotoEditParams) {
+        _copiedEditPreset.value = params.extractTransferablePreset()
+        _messages.tryEmit("Pengaturan edit disalin — siap ditempel ke foto lain")
+    }
+
+    fun clearCopiedEditPreset() {
+        _copiedEditPreset.value = null
+    }
+
+    fun applyCopiedEditsToSelection(ids: List<String>) {
+        val preset = _copiedEditPreset.value
+        if (preset == null) {
+            _messages.tryEmit("Belum ada pengaturan edit yang disalin")
+            return
+        }
+        val targets = activeMedia.value.filter { it.id in ids && !it.isVideo }
+        if (targets.isEmpty()) {
+            _messages.tryEmit("Pilih minimal satu foto untuk ditempel edit")
+            return
+        }
+        viewModelScope.launch {
+            _isSavingEdit.value = true
+            var successCount = 0
+            targets.forEach { item ->
+                val result = repository.saveEditedPhoto(item, PhotoEditParams().applyTransferablePreset(preset))
+                if (result.isSuccess) successCount++
+            }
+            _isSavingEdit.value = false
+            clearSelection()
+            _messages.tryEmit("Edit ditempel & disimpan untuk $successCount foto")
+        }
+    }
+
+    fun exportPhotosToPdf(ids: List<String>, targetPdfUri: Uri) {
+        val targets = activeMedia.value.filter { it.id in ids && !it.isVideo }
+        if (targets.isEmpty()) {
+            _messages.tryEmit("Pilih minimal satu foto untuk disimpan sebagai PDF")
+            return
+        }
+        viewModelScope.launch {
+            _isSavingEdit.value = true
+            repository.exportPhotosToPdf(targets, targetPdfUri)
+                .onSuccess { pages ->
+                    _isSavingEdit.value = false
+                    clearSelection()
+                    _messages.tryEmit("PDF berhasil disimpan ($pages halaman)")
+                }
+                .onFailure { err ->
+                    _isSavingEdit.value = false
+                    _messages.tryEmit(err.localizedMessage ?: "Gagal mengekspor PDF")
+                }
+        }
+    }
+
+    fun setAutoPlayMotionPhotos(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoPlayMotionPhotos(enabled) }
+    }
+
+    fun setEssentialAlbumsOnly(enabled: Boolean) {
+        viewModelScope.launch { repository.setEssentialAlbumsOnly(enabled) }
     }
 
     fun saveEditedPhoto(

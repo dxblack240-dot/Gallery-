@@ -42,7 +42,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewCarousel
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -626,6 +630,7 @@ fun PicturesTabScreen(
                 shadowElevation = 10.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                var moreSelectionMenu by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -635,9 +640,42 @@ fun PicturesTabScreen(
                 ) {
                     SelectionActionItem(Icons.Filled.Favorite, "Favorit", onClick = onFavoriteSelected)
                     SelectionActionItem(Icons.Filled.DriveFileMove, "Album", onClick = onMoveToAlbumSelected)
-                    SelectionActionItem(Icons.Filled.Lock, "Brankas", onClick = onLockSelected)
                     SelectionActionItem(Icons.Filled.Share, "Bagikan", onClick = onShareSelected)
                     SelectionActionItem(Icons.Filled.DeleteOutline, "Hapus", isDestructive = true, onClick = onDeleteSelected)
+                    Box {
+                        SelectionActionItem(Icons.Filled.MoreVert, "Lainnya", onClick = { moreSelectionMenu = true })
+                        DropdownMenu(
+                            expanded = moreSelectionMenu,
+                            onDismissRequest = { moreSelectionMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Simpan sebagai PDF") },
+                                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
+                                onClick = {
+                                    moreSelectionMenu = false
+                                    onSavePdfSelected()
+                                }
+                            )
+                            if (copiedEditPresetAvailable) {
+                                DropdownMenuItem(
+                                    text = { Text("Tempel Edit ke Pilihan") },
+                                    leadingIcon = { Icon(Icons.Filled.ContentPaste, null) },
+                                    onClick = {
+                                        moreSelectionMenu = false
+                                        onPasteEditsSelected()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Kunci ke Brankas") },
+                                leadingIcon = { Icon(Icons.Filled.Lock, null) },
+                                onClick = {
+                                    moreSelectionMenu = false
+                                    onLockSelected()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

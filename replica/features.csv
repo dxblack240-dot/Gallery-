@@ -1,0 +1,27 @@
+id,area,feature,priority,clone,notes
+F01,Pictures,Timeline grid grouped by Day/Month/Year,must,yes,Implemented in PicturesTabScreen
+F02,Pictures,Pinch-to-zoom grid columns (2 to 6),must,yes,Implemented in PicturesTabScreen
+F03,Pictures,Fast scroller with floating date bubble,must,yes,Implemented in PicturesTabScreen
+F04,Pictures,Long-press blur preview overlay,should,yes,Implemented in LongPressBlurPreviewOverlay
+F05,Pictures,Multi-select drag-to-select & action bar,must,yes,Implemented in PicturesTabScreen
+F06,Pictures,Save selected photos as multi-page PDF,should,yes,Implemented via PdfExportEngine & multi-select overflow
+F07,Albums,Smart virtual albums & custom user albums,must,yes,Implemented in AlbumsTabScreen
+F08,Albums,Pin / Hide / Rename / Merge albums,must,yes,Implemented in AlbumsTabScreen & GalleryRepository
+F09,Albums,Album Groups (group multiple albums into folder),should,yes,Implemented groupName in Room v3 & filter chips in AlbumsTabScreen
+F10,Albums,Essential Albums filter toggle,should,yes,Implemented isEssential & Album Penting filter chip
+F11,Stories,Auto-curated story collections & slideshow,must,yes,Implemented in StoriesTabScreen
+F12,Menu,4-tab bottom bar (Pictures/Albums/Stories/Menu) + quick grid sheet,must,yes,Implemented in FloatingCapsuleBottomBar & MenuPanelBottomSheet
+F13,Viewer,Fullscreen HorizontalPager with pinch-zoom,must,yes,Implemented in MediaViewerScreen
+F14,Viewer,Swipe-up gesture on photo for Details & Edit Suggestions,should,yes,Implemented vertical swipe-up & Saran Edit chips in MediaViewerScreen
+F15,Viewer,Motion Photo auto-play on open + setting toggle,should,yes,Implemented autoPlayMotionPhotos preference & viewer auto-start
+F16,Viewer,Share with strip GPS location option,must,yes,Implemented in Formatters.shareMediaItemsAsync
+F17,Editor,Filters + Tone Adjust + Crop/Rotate/Straighten/Flip,must,yes,Implemented in PhotoEditorScreen
+F18,Editor,Draw & Mosaic + Text & Stickers + Background Replace,should,yes,Implemented in PhotoEditorScreen
+F19,Editor,One-tap Photo Remaster + Before/After hold-to-compare,must,yes,Implemented AutoEnhance + Tahan Bandingkan hold button & Remaster suggestion
+F20,Editor,Object Eraser (brush-based spot removal inpaint),should,yes,Implemented EraserStroke & outward-to-inward diffusion inpaint
+F21,Editor,Copy & Paste Edits across photos,should,yes,Implemented copiedEditPreset in GalleryViewModel & batch/editor paste
+F22,Creation,Video Editor + Collage & GIF Maker,should,yes,Implemented in VideoEditorScreen & CollageGifScreen
+F23,Search,On-device AI Search (Faces/Objects/OCR) + Photo Map,should,yes,Implemented in SmartSearchScreen & PhotoMapScreen
+F24,Utilities,30-day Trash + AES-256 Biometric Vault + Cleaner + Cloud Sync,must,yes,Implemented in UtilityScreens
+F25,Android,Release R8 minify + resource shrink + ProGuard rules,must,yes,Enabled isMinifyEnabled/isShrinkResources/isCrunchPngs + keep rules
+F26,Android,Coil cache tuning & Compose list stability optimization,should,yes,MemoryCache 18% + weak refs + 80MB DiskCache + remembered shapes

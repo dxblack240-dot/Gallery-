@@ -41,7 +41,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GifBox
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RawOn
 import androidx.compose.material.icons.filled.Slideshow
@@ -69,6 +72,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -111,8 +117,10 @@ fun AlbumsTabScreen(
     albums: List<AlbumSummary>,
     userAlbums: List<AlbumEntity>,
     showHiddenAlbums: Boolean,
+    essentialAlbumsOnly: Boolean = false,
     sortOrder: GallerySortOrder,
     onToggleShowHidden: (Boolean) -> Unit,
+    onToggleEssentialOnly: (Boolean) -> Unit = {},
     onSelectSortOrder: (GallerySortOrder) -> Unit,
     onOpenSmartSearch: () -> Unit,
     onAlbumClick: (AlbumSummary) -> Unit,
@@ -120,6 +128,8 @@ fun AlbumsTabScreen(
     onRenameAlbum: (String, String) -> Unit,
     onSetAlbumPinned: (String, Boolean) -> Unit,
     onSetAlbumHidden: (String, Boolean) -> Unit,
+    onSetAlbumEssential: (String, Boolean) -> Unit = { _, _ -> },
+    onSetAlbumGroup: (String, String?) -> Unit = { _, _ -> },
     onMergeAlbums: (sourceId: String, targetId: String, deleteSource: Boolean) -> Unit,
     onDeleteAlbum: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -127,6 +137,17 @@ fun AlbumsTabScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<AlbumSummary?>(null) }
     var mergeSourceTarget by remember { mutableStateOf<AlbumSummary?>(null) }
+    var groupEditTarget by remember { mutableStateOf<AlbumSummary?>(null) }
+    var groupNameInput by remember { mutableStateOf("") }
+    var activeGroupFilter by remember { mutableStateOf<String?>(null) }
+
+    val availableGroups = remember(albums) {
+        albums.mapNotNull { it.groupName?.takeIf { g -> g.isNotBlank() } }.distinct().sorted()
+    }
+    val displayedAlbums = remember(albums, activeGroupFilter) {
+        if (activeGroupFilter == null) albums
+        else albums.filter { it.groupName == activeGroupFilter }
+    }
 
     val gridState = rememberLazyGridState()
     val isHeaderCollapsed by remember {
@@ -184,6 +205,45 @@ fun AlbumsTabScreen(
             }
         )
 
+        // Samsung Gallery: Essential Albums & Album Groups Filter Row
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            item(key = "filter_all_albums") {
+                FilterChip(
+                    selected = !essentialAlbumsOnly && activeGroupFilter == null,
+                    onClick = {
+                        onToggleEssentialOnly(false)
+                        activeGroupFilter = null
+                    },
+                    label = { Text("Semua Album") },
+                    shape = RoundedCornerShape(20.dp)
+                )
+            }
+            item(key = "filter_essential_albums") {
+                FilterChip(
+                    selected = essentialAlbumsOnly,
+                    onClick = { onToggleEssentialOnly(!essentialAlbumsOnly) },
+                    leadingIcon = { Icon(Icons.Filled.Star, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Album Penting") },
+                    shape = RoundedCornerShape(20.dp)
+                )
+            }
+            items(availableGroups, key = { "grp_$it" }) { grp ->
+                FilterChip(
+                    selected = activeGroupFilter == grp,
+                    onClick = {
+                        activeGroupFilter = if (activeGroupFilter == grp) null else grp
+                    },
+                    leadingIcon = { Icon(Icons.Filled.FolderSpecial, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(grp) },
+                    shape = RoundedCornerShape(20.dp)
+                )
+            }
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val cols = if (maxWidth >= 700.dp) 3 else 2
             LazyVerticalGrid(
@@ -195,7 +255,7 @@ fun AlbumsTabScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(
-                    items = albums,
+                    items = displayedAlbums,
                     key = { it.id },
                     contentType = { "album_card" }
                 ) { album ->
@@ -205,6 +265,11 @@ fun AlbumsTabScreen(
                         onClick = { onAlbumClick(album) },
                         onPinToggle = { onSetAlbumPinned(album.id, !album.isPinned) },
                         onHideToggle = { onSetAlbumHidden(album.id, !album.isHidden) },
+                        onEssentialToggle = { onSetAlbumEssential(album.id, !album.isEssential) },
+                        onGroupEdit = {
+                            groupNameInput = album.groupName.orEmpty()
+                            groupEditTarget = album
+                        },
                         onRename = { renameTarget = album },
                         onMerge = { mergeSourceTarget = album },
                         onDelete = { onDeleteAlbum(album.id) }
@@ -270,6 +335,52 @@ fun AlbumsTabScreen(
             }
         )
     }
+
+    groupEditTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { groupEditTarget = null },
+            title = { Text("Grup Album "${target.name}"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = groupNameInput,
+                        onValueChange = { groupNameInput = it },
+                        label = { Text("Nama Grup (misal: Kerja, Liburan)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (availableGroups.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(availableGroups) { existing ->
+                                FilterChip(
+                                    selected = groupNameInput == existing,
+                                    onClick = { groupNameInput = existing },
+                                    label = { Text(existing) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSetAlbumGroup(target.id, groupNameInput.ifBlank { null })
+                    groupEditTarget = null
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (!target.groupName.isNullOrBlank()) {
+                        TextButton(onClick = {
+                            onSetAlbumGroup(target.id, null)
+                            groupEditTarget = null
+                        }) { Text("Keluarkan") }
+                    }
+                    TextButton(onClick = { groupEditTarget = null }) { Text("Batal") }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -279,6 +390,8 @@ private fun AlbumEditorialCard(
     onClick: () -> Unit,
     onPinToggle: () -> Unit,
     onHideToggle: () -> Unit,
+    onEssentialToggle: () -> Unit,
+    onGroupEdit: () -> Unit,
     onRename: () -> Unit,
     onMerge: () -> Unit,
     onDelete: () -> Unit
@@ -394,6 +507,22 @@ private fun AlbumEditorialCard(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(if (album.isEssential) "Hapus dari Penting" else "Tandai Album Penting") },
+                                leadingIcon = { Icon(if (album.isEssential) Icons.Filled.Star else Icons.Outlined.StarBorder, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEssentialToggle()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Atur Grup Album...") },
+                                leadingIcon = { Icon(Icons.Filled.FolderSpecial, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onGroupEdit()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Ubah Nama") },
                                 leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
                                 onClick = {
@@ -434,10 +563,17 @@ private fun AlbumEditorialCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
+        val subtitleMeta = buildString {
+            append("${album.count} item")
+            if (!album.groupName.isNullOrBlank()) append(" • ${album.groupName}")
+            if (album.isEssential) append(" ★")
+        }
         Text(
-            text = "${album.count} item",
+            text = subtitleMeta,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
         )
     }

@@ -98,7 +98,7 @@ fun MediaThumbnailTile(
     val context = LocalContext.current
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     val cornerDp = LocalEditorialCornerDp.current
-    val tileShape = RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp))
+    val tileShape = remember(cornerDp) { RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp)) }
     val scale = if (isSelectionMode) {
         val animated by animateFloatAsState(
             targetValue = if (isSelected) 0.90f else 1f,

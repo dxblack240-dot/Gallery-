@@ -53,7 +53,11 @@ import androidx.compose.material.icons.filled.BlurCircular
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Flip
@@ -127,6 +131,7 @@ import coil.request.ImageRequest
 import com.example.data.media.BackgroundReplaceMode
 import com.example.data.media.CropAspectRatio
 import com.example.data.media.DrawStroke
+import com.example.data.media.EraserStroke
 import com.example.data.media.GalleryImageLoader
 import com.example.data.media.MotionBlurMode
 import com.example.data.media.PhotoAutoEnhancer
@@ -166,6 +171,9 @@ fun PhotoEditorScreen(
     item: MediaItemEntity,
     isSaving: Boolean,
     initialTab: Int = 0,
+    initialAutoEnhance: Boolean = false,
+    copiedEditPreset: PhotoEditParams? = null,
+    onCopyEdits: (PhotoEditParams) -> Unit = {},
     onCancel: () -> Unit,
     onSaveCopy: (PhotoEditParams) -> Unit
 ) {
@@ -175,7 +183,10 @@ fun PhotoEditorScreen(
 
     var params by remember { mutableStateOf(PhotoEditParams()) }
     // 0: Filter, 1: Adjust, 2: Crop & Straighten, 3: Coret & Mosaik, 4: Teks & Stiker, 5: Motion, 6: Latar
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 6)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 7)) }
+    var showBeforeOriginal by remember { mutableStateOf(false) }
+    var eraserRadiusNorm by remember { mutableFloatStateOf(0.035f) }
+    val activeEraserPoints = remember { mutableStateListOf<Pair<Float, Float>>() }
 
     var previewBaseBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var subjectMask by remember { mutableStateOf<SubjectMaskResult?>(null) }
@@ -262,6 +273,12 @@ fun PhotoEditorScreen(
         }
     }
 
+    LaunchedEffect(initialAutoEnhance, item.id) {
+        if (initialAutoEnhance && !params.autoEnhanceApplied) {
+            runSmartAutoEnhance()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             renderedPreviewImage = null
@@ -330,7 +347,8 @@ fun PhotoEditorScreen(
         params.motionBlurAngle,
         params.backgroundMode,
         params.subjectThreshold,
-        params.edgeFeather
+        params.edgeFeather,
+        params.eraserStrokes
     ) {
         val base = previewBaseBitmap
         if (base == null || !params.hasPixelPipelineEffects) {
@@ -443,6 +461,79 @@ fun PhotoEditorScreen(
             }
         }
 
+        // Samsung-style Quick Action Strip: Hold Compare + Copy/Paste Edits
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (showBeforeOriginal) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.10f),
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                showBeforeOriginal = true
+                                tryAwaitRelease()
+                                showBeforeOriginal = false
+                            }
+                        )
+                    }
+                    .testTag("editor_compare_hold_btn")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Compare, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (showBeforeOriginal) "Asli" else "Tahan Bandingkan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+
+            Surface(
+                onClick = { onCopyEdits(params) },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.10f),
+                modifier = Modifier.heightIn(min = 36.dp).testTag("editor_copy_edits_btn")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Salin Edit", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                }
+            }
+
+            if (copiedEditPreset != null) {
+                Surface(
+                    onClick = { params = params.applyTransferablePreset(copiedEditPreset) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.heightIn(min = 36.dp).testTag("editor_paste_edits_btn")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Tempel Edit", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                }
+            }
+        }
+
         // Live Interactive Preview Area
         Box(
             modifier = Modifier
@@ -460,24 +551,40 @@ fun PhotoEditorScreen(
                     .then(if (cropRatio != null) Modifier.aspectRatio(cropRatio) else Modifier.fillMaxSize())
                     .clip(RoundedCornerShape(12.dp))
                     .then(
-                        if (selectedTab == 3) {
-                            Modifier.pointerInput(Unit) {
+                        if (selectedTab == 3 || selectedTab == 7) {
+                            Modifier.pointerInput(selectedTab, eraserRadiusNorm) {
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
                                         selectedOverlayId = null
-                                        activeStrokePoints.clear()
                                         val nx = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                         val ny = (startOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        activeStrokePoints.add(nx to ny)
+                                        if (selectedTab == 7) {
+                                            activeEraserPoints.clear()
+                                            activeEraserPoints.add(nx to ny)
+                                        } else {
+                                            activeStrokePoints.clear()
+                                            activeStrokePoints.add(nx to ny)
+                                        }
                                     },
                                     onDrag = { change, _ ->
                                         change.consume()
                                         val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                         val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                        activeStrokePoints.add(nx to ny)
+                                        if (selectedTab == 7) {
+                                            activeEraserPoints.add(nx to ny)
+                                        } else {
+                                            activeStrokePoints.add(nx to ny)
+                                        }
                                     },
                                     onDragEnd = {
-                                        if (activeStrokePoints.isNotEmpty()) {
+                                        if (selectedTab == 7 && activeEraserPoints.isNotEmpty()) {
+                                            val committed = EraserStroke(
+                                                points = activeEraserPoints.toList(),
+                                                radiusNorm = eraserRadiusNorm
+                                            )
+                                            params = params.copy(eraserStrokes = params.eraserStrokes + committed)
+                                            activeEraserPoints.clear()
+                                        } else if (activeStrokePoints.isNotEmpty()) {
                                             val committed = DrawStroke(
                                                 points = activeStrokePoints.toList(),
                                                 colorArgb = currentBrushColor.toArgb(),
@@ -488,7 +595,10 @@ fun PhotoEditorScreen(
                                             activeStrokePoints.clear()
                                         }
                                     },
-                                    onDragCancel = { activeStrokePoints.clear() }
+                                    onDragCancel = {
+                                        activeStrokePoints.clear()
+                                        activeEraserPoints.clear()
+                                    }
                                 )
                             }
                         } else {
@@ -501,7 +611,17 @@ fun PhotoEditorScreen(
                 val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                 val effectBitmap = renderedPreviewImage
 
-                if (params.hasPixelPipelineEffects && effectBitmap != null) {
+                if (showBeforeOriginal) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(item.uriString)
+                            .build(),
+                        imageLoader = imageLoader,
+                        contentDescription = "Foto Asli",
+                        contentScale = if (cropRatio != null) ContentScale.Crop else ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (params.hasPixelPipelineEffects && effectBitmap != null) {
                     Image(
                         bitmap = effectBitmap,
                         contentDescription = "Pratinjau Efek Edit",
@@ -536,6 +656,16 @@ fun PhotoEditorScreen(
 
                 // Vignette + Draw & Mosaic Overlay Canvas
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (activeEraserPoints.isNotEmpty()) {
+                        val rPx = (eraserRadiusNorm * minOf(size.width, size.height)).coerceAtLeast(8f)
+                        activeEraserPoints.forEach { (nx, ny) ->
+                            drawCircle(
+                                color = Color(0x88FF4D67),
+                                radius = rPx,
+                                center = Offset(nx * size.width, ny * size.height)
+                            )
+                        }
+                    }
                     if (params.vignette > 0.02f) {
                         val radius = kotlin.math.hypot(size.width * 0.5f, size.height * 0.5f).coerceAtLeast(1f)
                         drawRect(
@@ -843,6 +973,7 @@ fun PhotoEditorScreen(
                     EditorTabItem(4, selectedTab, "Stiker", Icons.Filled.EmojiEmotions, "editor_tab_sticker") { selectedTab = 4 }
                     EditorTabItem(5, selectedTab, "Motion", Icons.Filled.BlurOn, "editor_tab_motion") { selectedTab = 5 }
                     EditorTabItem(6, selectedTab, "Latar", Icons.Filled.Wallpaper, "editor_tab_background") { selectedTab = 6 }
+                    EditorTabItem(7, selectedTab, "Hapus Objek", Icons.Filled.CleaningServices, "editor_tab_eraser") { selectedTab = 7 }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1240,6 +1371,41 @@ fun PhotoEditorScreen(
                                 EditorSlider("Halus Tepian", params.edgeFeather, 0.05f..0.45f) {
                                     params = params.copy(edgeFeather = it)
                                 }
+                            }
+                        }
+                    }
+                    7 -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Usap area objek atau noda yang ingin dihapus dari foto.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                            EditorSlider("Ukuran Kuas Penghapus", eraserRadiusNorm, 0.015f..0.08f) {
+                                eraserRadiusNorm = it
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = false,
+                                    enabled = params.eraserStrokes.isNotEmpty(),
+                                    onClick = {
+                                        if (params.eraserStrokes.isNotEmpty()) {
+                                            params = params.copy(eraserStrokes = params.eraserStrokes.dropLast(1))
+                                        }
+                                    },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Urungkan (${params.eraserStrokes.size})") }
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    enabled = params.eraserStrokes.isNotEmpty(),
+                                    onClick = { params = params.copy(eraserStrokes = emptyList()) },
+                                    leadingIcon = { Icon(Icons.Filled.DeleteSweep, null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("Bersihkan") }
+                                )
                             }
                         }
                     }

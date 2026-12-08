@@ -62,7 +62,9 @@ data class AlbumEntity(
     val createdAtMs: Long,
     val coverUriString: String? = null,
     val isPinned: Boolean = false,
-    val isHidden: Boolean = false
+    val isHidden: Boolean = false,
+    val groupName: String? = null,
+    val isEssential: Boolean = false
 )
 
 @Immutable

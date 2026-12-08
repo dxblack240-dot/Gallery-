@@ -36,7 +36,9 @@ data class GallerySettings(
     val showHiddenAlbums: Boolean = false,
     val cloudCompressWebP: Boolean = true,
     val autoPurgeTrash: Boolean = true,
-    val lastCloudBackupMs: Long? = null
+    val lastCloudBackupMs: Long? = null,
+    val autoPlayMotionPhotos: Boolean = true,
+    val essentialAlbumsOnly: Boolean = false
 )
 
 class GalleryPreferences(private val context: Context) {
@@ -56,6 +58,8 @@ class GalleryPreferences(private val context: Context) {
         val CLOUD_COMPRESS_WEBP = booleanPreferencesKey("cloud_compress_webp")
         val AUTO_PURGE_TRASH = booleanPreferencesKey("auto_purge_trash")
         val LAST_CLOUD_BACKUP_MS = longPreferencesKey("last_cloud_backup_ms")
+        val AUTO_PLAY_MOTION = booleanPreferencesKey("auto_play_motion")
+        val ESSENTIAL_ALBUMS_ONLY = booleanPreferencesKey("essential_albums_only")
     }
 
     val settingsFlow: Flow<GallerySettings> = context.galleryDataStore.data.map { prefs ->
@@ -93,7 +97,9 @@ class GalleryPreferences(private val context: Context) {
             showHiddenAlbums = prefs[Keys.SHOW_HIDDEN_ALBUMS] ?: false,
             cloudCompressWebP = prefs[Keys.CLOUD_COMPRESS_WEBP] ?: true,
             autoPurgeTrash = prefs[Keys.AUTO_PURGE_TRASH] ?: true,
-            lastCloudBackupMs = prefs[Keys.LAST_CLOUD_BACKUP_MS]
+            lastCloudBackupMs = prefs[Keys.LAST_CLOUD_BACKUP_MS],
+            autoPlayMotionPhotos = prefs[Keys.AUTO_PLAY_MOTION] ?: true,
+            essentialAlbumsOnly = prefs[Keys.ESSENTIAL_ALBUMS_ONLY] ?: false
         )
     }
 
@@ -147,6 +153,14 @@ class GalleryPreferences(private val context: Context) {
 
     suspend fun updateLastCloudBackup(timestampMs: Long) {
         context.galleryDataStore.edit { it[Keys.LAST_CLOUD_BACKUP_MS] = timestampMs }
+    }
+
+    suspend fun setAutoPlayMotionPhotos(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.AUTO_PLAY_MOTION] = enabled }
+    }
+
+    suspend fun setEssentialAlbumsOnly(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.ESSENTIAL_ALBUMS_ONLY] = enabled }
     }
 
     suspend fun setVaultPin(pin: String) {

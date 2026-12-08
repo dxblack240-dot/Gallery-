@@ -31,5 +31,5 @@ val AccentRoseQuartz = Color(0xFFC9938B)
 val AccentSageEmerald = Color(0xFF7FA38D)
 
 // Red reserved strictly for Delete / destructive actions
-val DeleteCrimson = Color(0xFFD64545)
+val DeleteCrimson = Color(0xFFC83232)
 val DeleteCrimsonDark = Color(0xFFE55353)

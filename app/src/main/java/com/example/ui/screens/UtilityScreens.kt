@@ -806,7 +806,8 @@ fun SettingsScreen(
     onToggleStripLocationOnShare: (Boolean) -> Unit,
     onToggleShowHiddenAlbums: (Boolean) -> Unit,
     onToggleAutoPurgeTrash: (Boolean) -> Unit,
-    onToggleCloudCompressWebP: (Boolean) -> Unit
+    onToggleCloudCompressWebP: (Boolean) -> Unit,
+    onToggleAutoPlayMotionPhotos: (Boolean) -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -960,6 +961,12 @@ fun SettingsScreen(
                             subtitle = "Bersihkan koordinat EXIF lokasi otomatis setiap kali membagikan foto",
                             checked = settings.stripLocationOnShare,
                             onCheckedChange = onToggleStripLocationOnShare
+                        )
+                        SettingsSwitchRow(
+                            title = "Putar Otomatis Motion Photo",
+                            subtitle = "Putar klip gerak otomatis saat membuka Motion Photo di penampil",
+                            checked = settings.autoPlayMotionPhotos,
+                            onCheckedChange = onToggleAutoPlayMotionPhotos
                         )
                         SettingsSwitchRow(
                             title = "Tampilkan Album Tersembunyi",

@@ -94,6 +94,12 @@ interface GalleryDao {
     @Query("UPDATE albums SET isHidden = :hidden WHERE id = :albumId")
     suspend fun setAlbumHidden(albumId: String, hidden: Boolean)
 
+    @Query("UPDATE albums SET groupName = :groupName WHERE id = :albumId")
+    suspend fun setAlbumGroup(albumId: String, groupName: String?)
+
+    @Query("UPDATE albums SET isEssential = :essential WHERE id = :albumId")
+    suspend fun setAlbumEssential(albumId: String, essential: Boolean)
+
     @Query("UPDATE media_items SET albumId = NULL WHERE albumId = :albumId")
     suspend fun clearAlbumFromMedia(albumId: String)
 

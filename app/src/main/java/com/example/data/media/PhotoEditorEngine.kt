@@ -98,6 +98,13 @@ data class DrawStroke(
 )
 
 @Immutable
+data class EraserStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<Pair<Float, Float>>, // Normalized 0f..1f coordinates
+    val radiusNorm: Float = 0.032f
+)
+
+@Immutable
 data class TextOverlayItem(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -145,7 +152,8 @@ data class PhotoEditParams(
     val edgeFeather: Float = 0.2f,
     val drawStrokes: List<DrawStroke> = emptyList(),
     val textOverlays: List<TextOverlayItem> = emptyList(),
-    val stickerOverlays: List<StickerOverlayItem> = emptyList()
+    val stickerOverlays: List<StickerOverlayItem> = emptyList(),
+    val eraserStrokes: List<EraserStroke> = emptyList()
 ) {
     val requiresMask: Boolean
         get() = backgroundMode != BackgroundReplaceMode.ORIGINAL ||
@@ -154,9 +162,38 @@ data class PhotoEditParams(
     val hasPixelPipelineEffects: Boolean
         get() = motionBlurMode != MotionBlurMode.NONE ||
             backgroundMode != BackgroundReplaceMode.ORIGINAL ||
+            eraserStrokes.isNotEmpty() ||
             sharpness > 0.02f ||
             denoiseStrength > 0.02f ||
             highlightProtection > 0.02f
+
+    fun extractTransferablePreset(): PhotoEditParams = PhotoEditParams(
+        brightness = brightness,
+        contrast = contrast,
+        saturation = saturation,
+        warmth = warmth,
+        highlights = highlights,
+        vignette = vignette,
+        sharpness = sharpness,
+        denoiseStrength = denoiseStrength,
+        highlightProtection = highlightProtection,
+        filterPreset = filterPreset
+    )
+
+    fun applyTransferablePreset(preset: PhotoEditParams): PhotoEditParams = copy(
+        brightness = preset.brightness,
+        contrast = preset.contrast,
+        saturation = preset.saturation,
+        warmth = preset.warmth,
+        highlights = preset.highlights,
+        vignette = preset.vignette,
+        sharpness = preset.sharpness,
+        denoiseStrength = preset.denoiseStrength,
+        highlightProtection = preset.highlightProtection,
+        filterPreset = preset.filterPreset,
+        autoEnhanceApplied = false,
+        autoEnhanceSummary = "Tempel Edit Diterapkan"
+    )
 }
 
 /**
@@ -887,17 +924,23 @@ object PhotoEditorEngine {
             else SubjectMaskExtractor.resizeMask(it.mask, it.width, it.height, w, h)
         }
 
-        var working = if (params.backgroundMode != BackgroundReplaceMode.ORIGINAL && alignedMask != null) {
-            compositeBackground(
-                source = source,
+        var working = if (params.eraserStrokes.isNotEmpty()) {
+            applyObjectEraserInpaint(source, params.eraserStrokes)
+        } else {
+            source
+        }
+
+        if (params.backgroundMode != BackgroundReplaceMode.ORIGINAL && alignedMask != null) {
+            val composited = compositeBackground(
+                source = working,
                 mask = alignedMask,
                 mode = params.backgroundMode,
                 customBg = customBgBitmap,
                 threshold = params.subjectThreshold,
                 feather = params.edgeFeather
             )
-        } else {
-            source
+            if (working !== source) working.recycle()
+            working = composited
         }
 
         if (params.motionBlurMode != MotionBlurMode.NONE && params.motionBlurIntensity > 0.02f) {
@@ -953,6 +996,126 @@ object PhotoEditorEngine {
      * 2. Edge-preserving shadow denoise (prevents grain/speckles "bintik" after brightening)
      * 3. Noise-coring Unsharp Mask sharpening (crisp edges without speckled artifacts)
      */
+    /**
+     * Clean-room Object Eraser using outward-to-inward multi-pass neighbor diffusion inpainting.
+     */
+    private fun applyObjectEraserInpaint(
+        source: Bitmap,
+        strokes: List<EraserStroke>
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 4 || h < 4 || strokes.isEmpty()) return source
+
+        val mask = BooleanArray(w * h)
+        val minDim = min(w, h).toFloat()
+
+        for (stroke in strokes) {
+            val radiusPx = (stroke.radiusNorm * minDim).coerceAtLeast(4f)
+            val rSq = radiusPx * radiusPx
+            val rCeil = radiusPx.toInt() + 1
+            for (pt in stroke.points) {
+                val cx = (pt.first.coerceIn(0f, 1f) * (w - 1)).roundToInt()
+                val cy = (pt.second.coerceIn(0f, 1f) * (h - 1)).roundToInt()
+                val y0 = (cy - rCeil).coerceAtLeast(0)
+                val y1 = (cy + rCeil).coerceAtMost(h - 1)
+                val x0 = (cx - rCeil).coerceAtLeast(0)
+                val x1 = (cx + rCeil).coerceAtMost(w - 1)
+                for (y in y0..y1) {
+                    val dy = (y - cy).toFloat()
+                    for (x in x0..x1) {
+                        val dx = (x - cx).toFloat()
+                        if (dx * dx + dy * dy <= rSq) {
+                            mask[y * w + x] = true
+                        }
+                    }
+                }
+            }
+        }
+
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val filled = mask.copyOf()
+        val frontier = ArrayList<Int>(1024)
+
+        // Iteratively peel boundary pixels of the masked region and fill from known neighbors
+        var passes = 0
+        val maxPasses = (minDim * 0.25f).toInt().coerceIn(16, 140)
+        while (passes < maxPasses) {
+            frontier.clear()
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    val idx = row + x
+                    if (filled[idx]) {
+                        if (!filled[idx - 1] || !filled[idx + 1] || !filled[idx - w] || !filled[idx + w]) {
+                            frontier.add(idx)
+                        }
+                    }
+                }
+            }
+            if (frontier.isEmpty()) break
+
+            for (idx in frontier) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                var count = 0
+                val nOffsets = intArrayOf(-1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1)
+                for (off in nOffsets) {
+                    val nIdx = idx + off
+                    if (nIdx in pixels.indices && !filled[nIdx]) {
+                        val p = pixels[nIdx]
+                        rSum += (p shr 16) and 0xFF
+                        gSum += (p shr 8) and 0xFF
+                        bSum += p and 0xFF
+                        count++
+                    }
+                }
+                if (count > 0) {
+                    val nr = (rSum / count).coerceIn(0, 255)
+                    val ng = (gSum / count).coerceIn(0, 255)
+                    val nb = (bSum / count).coerceIn(0, 255)
+                    pixels[idx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+                }
+            }
+            for (idx in frontier) {
+                filled[idx] = false
+            }
+            passes++
+        }
+
+        // Light 3x3 smoothing only on masked pixels to blend seams
+        val smoothed = pixels.copyOf()
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val idx = row + x
+                if (mask[idx]) {
+                    var rSum = 0
+                    var gSum = 0
+                    var bSum = 0
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            val p = pixels[idx + dy * w + dx]
+                            rSum += (p shr 16) and 0xFF
+                            gSum += (p shr 8) and 0xFF
+                            bSum += p and 0xFF
+                        }
+                    }
+                    smoothed[idx] = (0xFF shl 24) or
+                        ((rSum / 9) shl 16) or
+                        ((gSum / 9) shl 8) or
+                        (bSum / 9)
+                }
+            }
+        }
+
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(smoothed, 0, w, 0, 0, w, h)
+        }
+    }
+
     private fun applyHighlightSafeToneAndSharpen(
         source: Bitmap,
         brightness: Float,

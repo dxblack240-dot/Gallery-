@@ -213,10 +213,12 @@ private fun OneGalleryApp(
     val audioConvertProgress by viewModel.audioConvertProgress.collectAsStateWithLifecycle()
     val convertedAudioResult by viewModel.convertedAudioResult.collectAsStateWithLifecycle()
     val aiScanProgress by viewModel.aiScanProgress.collectAsStateWithLifecycle()
+    val copiedEditPreset by viewModel.copiedEditPreset.collectAsStateWithLifecycle()
 
     var pendingTargetAlbumId by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCloudPassphrase by remember { mutableStateOf("") }
+    var pendingPdfExportIds by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var showImportSheet by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
@@ -296,6 +298,15 @@ private fun OneGalleryApp(
         if (targetUri != null && audioResult != null) {
             viewModel.exportAudioToDocumentUri(audioResult, targetUri)
         }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { targetUri ->
+        if (targetUri != null && pendingPdfExportIds.isNotEmpty()) {
+            viewModel.exportPhotosToPdf(pendingPdfExportIds, targetUri)
+        }
+        pendingPdfExportIds = emptyList()
     }
 
     LaunchedEffect(incomingViewUri) {
@@ -525,6 +536,20 @@ private fun OneGalleryApp(
                                                 }
                                                 viewModel.clearSelection()
                                             },
+                                            copiedEditPresetAvailable = copiedEditPreset != null,
+                                            onSavePdfSelected = {
+                                                val photoIds = activeMedia
+                                                    .filter { it.id in selectedIds && !it.isVideo }
+                                                    .map { it.id }
+                                                if (photoIds.isNotEmpty()) {
+                                                    pendingPdfExportIds = photoIds
+                                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                                    savePdfLauncher.launch("Galeri_$stamp.pdf")
+                                                }
+                                            },
+                                            onPasteEditsSelected = {
+                                                viewModel.applyCopiedEditsToSelection(selectedIds.toList())
+                                            },
                                             onDeleteSelected = {
                                                 viewModel.moveSelectedToTrash(selectedIds.toList())
                                             }
@@ -536,8 +561,10 @@ private fun OneGalleryApp(
                                             albums = albumSummaries,
                                             userAlbums = userAlbums,
                                             showHiddenAlbums = settings.showHiddenAlbums,
+                                            essentialAlbumsOnly = settings.essentialAlbumsOnly,
                                             sortOrder = settings.sortOrder,
                                             onToggleShowHidden = viewModel::setShowHiddenAlbums,
+                                            onToggleEssentialOnly = viewModel::setEssentialAlbumsOnly,
                                             onSelectSortOrder = viewModel::setSortOrder,
                                             onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
                                             onAlbumClick = { summary ->
@@ -552,6 +579,8 @@ private fun OneGalleryApp(
                                             onRenameAlbum = viewModel::renameAlbum,
                                             onSetAlbumPinned = viewModel::setAlbumPinned,
                                             onSetAlbumHidden = viewModel::setAlbumHidden,
+                                            onSetAlbumEssential = viewModel::setAlbumEssential,
+                                            onSetAlbumGroup = viewModel::setAlbumGroup,
                                             onMergeAlbums = viewModel::mergeAlbums,
                                             onDeleteAlbum = viewModel::deleteAlbum
                                         )
@@ -724,6 +753,8 @@ private fun OneGalleryApp(
                 initialMediaId = route.mediaId,
                 isVaultScope = route.isVaultScope,
                 startSlideshow = route.startSlideshow,
+                autoPlayMotionPhotos = settings.autoPlayMotionPhotos,
+                copiedEditPresetAvailable = copiedEditPreset != null,
                 decryptedUriMap = if (route.isVaultScope) decryptedVaultUriMap else emptyMap(),
                 onBack = { navController.popBackStack() },
                 onToggleFavorite = { item ->
@@ -731,6 +762,18 @@ private fun OneGalleryApp(
                 },
                 onEditPhoto = { item ->
                     navController.navigate(GalleryRoute.Editor(mediaId = item.id))
+                },
+                onRemasterPhoto = { item ->
+                    navController.navigate(GalleryRoute.Editor(mediaId = item.id, initialTab = 1, initialAutoEnhance = true))
+                },
+                onEraseObjectsPhoto = { item ->
+                    navController.navigate(GalleryRoute.Editor(mediaId = item.id, initialTab = 7))
+                },
+                onBackgroundBokehPhoto = { item ->
+                    navController.navigate(GalleryRoute.Editor(mediaId = item.id, initialTab = 6))
+                },
+                onPasteEditsToPhoto = { item ->
+                    viewModel.applyCopiedEditsToSelection(listOf(item.id))
                 },
                 onEditVideo = { item ->
                     navController.navigate(GalleryRoute.VideoEditor(mediaId = item.id))
@@ -795,6 +838,9 @@ private fun OneGalleryApp(
                     item = targetItem,
                     isSaving = isSavingEdit,
                     initialTab = route.initialTab,
+                    initialAutoEnhance = route.initialAutoEnhance,
+                    copiedEditPreset = copiedEditPreset,
+                    onCopyEdits = viewModel::copyEditPreset,
                     onCancel = { navController.popBackStack() },
                     onSaveCopy = { editParams ->
                         viewModel.saveEditedPhoto(targetItem, editParams) { savedItem ->
@@ -985,7 +1031,8 @@ private fun OneGalleryApp(
                 onToggleStripLocationOnShare = viewModel::setStripLocationOnShare,
                 onToggleShowHiddenAlbums = viewModel::setShowHiddenAlbums,
                 onToggleAutoPurgeTrash = viewModel::setAutoPurgeTrash,
-                onToggleCloudCompressWebP = viewModel::setCloudCompressWebP
+                onToggleCloudCompressWebP = viewModel::setCloudCompressWebP,
+                onToggleAutoPlayMotionPhotos = viewModel::setAutoPlayMotionPhotos
             )
         }
     }
