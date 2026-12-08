@@ -133,6 +133,9 @@ fun PicturesTabScreen(
     onLockSelected: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
+    copiedEditPresetAvailable: Boolean = false,
+    onSavePdfSelected: () -> Unit = {},
+    onPasteEditsSelected: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showInlineSearch by remember { mutableStateOf(false) }

@@ -451,7 +451,7 @@ class GalleryViewModel(
         viewModelScope.launch {
             repository.setAlbumGroup(albumId, groupName)
             val label = groupName?.trim()?.takeIf { it.isNotEmpty() }
-            _messages.tryEmit(if (label != null) "Album dimasukkan ke grup "$label"" else "Album dikeluarkan dari grup")
+            _messages.tryEmit(if (label != null) "Album dimasukkan ke grup \"$label\"" else "Album dikeluarkan dari grup")
         }
     }
 

@@ -339,7 +339,7 @@ fun AlbumsTabScreen(
     groupEditTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { groupEditTarget = null },
-            title = { Text("Grup Album "${target.name}"") },
+            title = { Text("Grup Album \"${target.name}\"") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
