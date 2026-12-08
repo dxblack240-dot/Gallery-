@@ -2,16 +2,20 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,25 +28,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -57,11 +60,11 @@ import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -70,7 +73,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,14 +81,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.data.media.GalleryImageLoader
 import com.example.data.model.GalleryFilterChip
@@ -95,12 +102,14 @@ import com.example.data.model.MediaItemEntity
 import com.example.data.model.TimelineGroupingMode
 import com.example.ui.TimelineSection
 import com.example.ui.components.EditorialCollapsingTopBar
-import com.example.ui.components.EmptyGalleryStateCard
+import com.example.ui.components.EmptyGalleryState
 import com.example.ui.components.MediaThumbnailTile
 import com.example.ui.theme.LocalEditorialCornerDp
 import com.example.ui.util.Formatters
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private val FilterPillShape = RoundedCornerShape(20.dp)
 
 @Composable
 fun PicturesTabScreen(
@@ -124,9 +133,6 @@ fun PicturesTabScreen(
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onOpenImportSheet: () -> Unit,
-    onPickPhotoPickerDirect: () -> Unit,
-    onPickDocumentsDirect: () -> Unit,
-    onTakePhotoDirect: () -> Unit,
     onOpenCloudSync: () -> Unit,
     onOpenSmartSearch: () -> Unit,
     onOpenCollageGif: (List<String>) -> Unit,
@@ -146,10 +152,18 @@ fun PicturesTabScreen(
     val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     val cornerDp = LocalEditorialCornerDp.current
 
-    val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
+    // CompositionLocal dibaca sekali di sini lalu diteruskan sebagai nilai biasa ke item lazy.
+    val colors = MaterialTheme.colorScheme
+    val headerColor = colors.onBackground
+    val countColor = colors.onSurfaceVariant
+    val headerStyle = MaterialTheme.typography.titleSmall
+    val countStyle = MaterialTheme.typography.labelMedium
 
-    val isHeaderCollapsed by remember {
+    val gridState = rememberLazyGridState()
+
+    // State turunan (Boolean) -> hanya berubah dua kali per arah scroll. Dibaca DI DALAM top bar
+    // lewat provider, sehingga layar Foto tidak ikut recompose ketika header collapse.
+    val isHeaderCollapsed = remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 36
         }
@@ -164,32 +178,6 @@ fun PicturesTabScreen(
         }
     }
 
-    val currentDateBubble by remember(flatGridItems, groupingMode) {
-        derivedStateOf {
-            val firstIdx = gridState.firstVisibleItemIndex.coerceIn(0, (flatGridItems.size - 1).coerceAtLeast(0))
-            // Tanpa drop(): hindari alokasi list O(N) di setiap perubahan indeks scroll
-            var item = flatGridItems.getOrNull(firstIdx)
-            var probe = firstIdx
-            while (item == null && probe < flatGridItems.size) {
-                item = flatGridItems[probe]
-                probe++
-            }
-            item?.let { Formatters.formatFastScrollLabel(it.dateTakenMs, groupingMode) } ?: ""
-        }
-    }
-
-    val scrollFraction by remember {
-        derivedStateOf {
-            val total = gridState.layoutInfo.totalItemsCount
-            val visible = gridState.layoutInfo.visibleItemsInfo.size
-            val maxFirst = (total - visible).coerceAtLeast(1)
-            (gridState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
-        }
-    }
-
-    var isFastDragging by remember { mutableStateOf(false) }
-    var scrollerHeightPx by remember { mutableFloatStateOf(1f) }
-    var pinchAccumulated by remember { mutableFloatStateOf(1f) }
     val currentGridColumns by rememberUpdatedState(gridColumns)
     val currentOnSetGridColumns by rememberUpdatedState(onSetGridColumns)
     val currentOnSetSelection by rememberUpdatedState(onSetSelection)
@@ -197,10 +185,7 @@ fun PicturesTabScreen(
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (isSelectionMode) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp
-                ) {
+                Surface(color = colors.surface) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -232,22 +217,30 @@ fun PicturesTabScreen(
                     }
                 }
             } else {
-                // Editorial Collapsing Top Bar: Large serif shrinking on scroll + Cari & ⋮
                 EditorialCollapsingTopBar(
                     title = "Foto",
                     subtitle = "${allActiveMedia.size} item • ${groupingMode.label} • ${sortOrder.label}",
-                    isCollapsed = isHeaderCollapsed,
+                    isCollapsed = false,
+                    isCollapsedProvider = { isHeaderCollapsed.value },
                     onSearchClick = {
                         showInlineSearch = !showInlineSearch
                         if (!showInlineSearch) onSearchQueryChange("")
                     },
+                    // Satu-satunya pintu impor foto & video: ikon "+" di bilah atas.
                     extraAction = {
-                        IconButton(
+                        FilledTonalIconButton(
                             onClick = onOpenImportSheet,
-                            modifier = Modifier.size(48.dp).testTag("header_add_media_btn")
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.primary
+                            ),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("header_add_media_btn")
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Tambah Media")
                         }
+                        Spacer(modifier = Modifier.width(6.dp))
                     },
                     overflowMenuContent = { dismiss ->
                         DropdownMenuItem(
@@ -335,8 +328,8 @@ fun PicturesTabScreen(
 
                 AnimatedVisibility(
                     visible = showInlineSearch,
-                    enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing))
+                    enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(160, easing = FastOutSlowInEasing))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -350,10 +343,12 @@ fun PicturesTabScreen(
                             onValueChange = onSearchQueryChange,
                             placeholder = { Text("Cari nama, tanggal, lokasi, wajah, OCR...") },
                             singleLine = true,
-                            shape = RoundedCornerShape(cornerDp),
+                            shape = RoundedCornerShape(26.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface
+                                unfocusedContainerColor = colors.surfaceContainer,
+                                focusedContainerColor = colors.surfaceContainer,
+                                unfocusedBorderColor = colors.outlineVariant,
+                                focusedBorderColor = colors.primary
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -362,55 +357,38 @@ fun PicturesTabScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             onClick = onOpenSmartSearch,
-                            shape = RoundedCornerShape(cornerDp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(26.dp),
+                            color = colors.primaryContainer,
                             modifier = Modifier.height(50.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                Text("Filter AI", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Text("Filter AI", style = MaterialTheme.typography.labelLarge, color = colors.primary)
                             }
                         }
                     }
                 }
             }
 
-            // Editorial Filter Pills
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 10.dp)
-            ) {
-                items(items = GalleryFilterChip.entries, key = { it.name }, contentType = { "filter_chip" }) { chip ->
-                    val selected = chip == selectedFilter
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectFilter(chip) },
-                        label = { Text(chip.label, style = MaterialTheme.typography.labelMedium) },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("filter_chip_${chip.name}")
-                    )
-                }
-            }
+            FilterPillRow(
+                selected = selectedFilter,
+                onSelect = onSelectFilter
+            )
 
             if (allActiveMedia.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize().weight(1f),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    EmptyGalleryStateCard(
-                        onPickPhotos = onPickPhotoPickerDirect,
-                        onPickMultiFormat = onPickDocumentsDirect,
-                        onTakePhoto = onTakePhotoDirect,
-                        onOpenCloudSync = onOpenCloudSync
-                    )
+                    EmptyGalleryState()
                 }
             } else if (sections.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize().weight(1f).padding(32.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f)
+                        .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -419,7 +397,7 @@ fun PicturesTabScreen(
                         Text(
                             text = "Ubah filter format atau kata kunci pencarian Anda.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
@@ -431,7 +409,8 @@ fun PicturesTabScreen(
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
-                                pinchAccumulated = 1f
+                                // Variabel lokal biasa (bukan MutableState): tidak ada tulis-snapshot per event sentuh.
+                                var pinchAccumulated = 1f
                                 do {
                                     val event = awaitPointerEvent()
                                     if (event.changes.count { it.pressed } >= 2) {
@@ -452,7 +431,7 @@ fun PicturesTabScreen(
                         }
                 ) {
                     val dragProcessedIds = remember { mutableSetOf<String>() }
-                    val hitTestVisibleItemId: (androidx.compose.ui.geometry.Offset) -> String? = { pos ->
+                    val hitTestVisibleItemId: (Offset) -> String? = { pos ->
                         val px = pos.x.roundToInt()
                         val py = pos.y.roundToInt()
                         gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -470,13 +449,13 @@ fun PicturesTabScreen(
                         state = gridState,
                         columns = GridCells.Fixed(gridColumns),
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 18.dp,
-                            top = 4.dp,
+                            start = 10.dp,
+                            end = 20.dp,
+                            top = 2.dp,
                             bottom = 104.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
@@ -514,19 +493,19 @@ fun PicturesTabScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 14.dp),
+                                        .padding(start = 6.dp, end = 4.dp, top = 18.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
                                         text = section.header,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground
+                                        style = headerStyle,
+                                        color = headerColor
                                     )
                                     Text(
-                                        text = "${section.items.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = section.items.size.toString(),
+                                        style = countStyle,
+                                        color = countColor
                                     )
                                 }
                             }
@@ -557,73 +536,15 @@ fun PicturesTabScreen(
                         }
                     }
 
-                    // Fast Scroller with Date Label
+                    // Fast scroller dipisah ke composable sendiri: semua pembacaan posisi scroll terjadi
+                    // di fase Layout/Draw di dalamnya, jadi scroll tidak me-recompose layar ini.
                     if (flatGridItems.size > 12) {
-                        val density = LocalDensity.current
-                        val thumbSizePx = with(density) { 42.dp.toPx() }
-                        val trackRangePx = (scrollerHeightPx - thumbSizePx).coerceAtLeast(1f)
-                        val thumbOffsetY = (scrollFraction * trackRangePx).roundToInt()
-
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .width(40.dp)
-                                .onSizeChanged { scrollerHeightPx = it.height.toFloat().coerceAtLeast(1f) }
-                                .pointerInput(flatGridItems.size) {
-                                    detectVerticalDragGestures(
-                                        onDragStart = { yOffset ->
-                                            isFastDragging = true
-                                            val frac = (yOffset.y / scrollerHeightPx).coerceIn(0f, 1f)
-                                            val target = (frac * (flatGridItems.size - 1)).roundToInt()
-                                            scope.launch { gridState.scrollToItem(target) }
-                                        },
-                                        onVerticalDrag = { change, _ ->
-                                            change.consume()
-                                            val frac = (change.position.y / scrollerHeightPx).coerceIn(0f, 1f)
-                                            val target = (frac * (flatGridItems.size - 1)).roundToInt()
-                                            scope.launch { gridState.scrollToItem(target) }
-                                        },
-                                        onDragEnd = { isFastDragging = false },
-                                        onDragCancel = { isFastDragging = false }
-                                    )
-                                }
-                                .testTag("timeline_fast_scroller")
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isFastDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset { IntOffset(0, thumbOffsetY) }
-                                    .padding(end = 4.dp)
-                                    .width(6.dp)
-                                    .height(42.dp)
-                            ) {}
-                        }
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = (isFastDragging || gridState.isScrollInProgress) && currentDateBubble.isNotEmpty(),
-                            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(200, easing = FastOutSlowInEasing)),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset { IntOffset(0, thumbOffsetY) }
-                                .padding(end = 36.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                shadowElevation = 6.dp
-                            ) {
-                                Text(
-                                    text = currentDateBubble,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
+                        TimelineFastScroller(
+                            gridState = gridState,
+                            flatItems = flatGridItems,
+                            groupingMode = groupingMode,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
                 }
             }
@@ -632,18 +553,18 @@ fun PicturesTabScreen(
         // Multi-Select Action Bar
         AnimatedVisibility(
             visible = isSelectionMode,
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(200, easing = FastOutSlowInEasing)),
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
+            // Datar (tanpa shadow/tonal elevation) agar ringan di GPU low-end.
             Surface(
-                shape = RoundedCornerShape(cornerDp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
+                shape = RoundedCornerShape(28.dp),
+                color = colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, colors.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 var moreSelectionMenu by remember { mutableStateOf(false) }
@@ -693,6 +614,221 @@ fun PicturesTabScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Filter format. Hanya 8 entri tetap -> Row biasa + horizontalScroll (tanpa mesin LazyRow),
+ * dan pil ringan (Box + Text) menggantikan FilterChip Material yang jauh lebih berat.
+ */
+@Composable
+private fun FilterPillRow(
+    selected: GalleryFilterChip,
+    onSelect: (GalleryFilterChip) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(top = 2.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        GalleryFilterChip.entries.forEach { chip ->
+            FilterPill(
+                label = chip.label,
+                isSelected = chip == selected,
+                onClick = { onSelect(chip) },
+                modifier = Modifier.testTag("filter_chip_${chip.name}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .clip(FilterPillShape)
+            .then(if (isSelected) Modifier.background(colors.primaryContainer) else Modifier)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant,
+                shape = FilterPillShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (isSelected) colors.primary else colors.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+/** Posisi scroll 0..1 (dengan pecahan offset agar gerak thumb halus, bukan melompat per baris). */
+private fun scrollFractionOf(state: LazyGridState): Float {
+    val info = state.layoutInfo
+    val total = info.totalItemsCount
+    val visible = info.visibleItemsInfo
+    if (total <= 0 || visible.isEmpty()) return 0f
+    val firstHeight = visible[0].size.height.coerceAtLeast(1)
+    val position = state.firstVisibleItemIndex + state.firstVisibleItemScrollOffset / firstHeight.toFloat()
+    val maxFirst = (total - visible.size).coerceAtLeast(1)
+    return (position / maxFirst).coerceIn(0f, 1f)
+}
+
+/**
+ * Menempatkan child di sepanjang track vertikal. Posisi dihitung di blok placement (fase Layout),
+ * sehingga perubahan scroll hanya memicu penempatan ulang node ini, bukan recomposition.
+ */
+private fun Modifier.placeAlongTrack(
+    thumbHeightPx: Int,
+    endInsetPx: Int,
+    fractionProvider: () -> Float
+): Modifier = this.layout { measurable, constraints ->
+    val placeable = measurable.measure(Constraints())
+    val w = constraints.maxWidth
+    val h = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height
+    layout(w, h) {
+        val range = (h - thumbHeightPx).coerceAtLeast(0)
+        val y = (fractionProvider() * range).roundToInt() + (thumbHeightPx - placeable.height) / 2
+        placeable.placeRelative(w - placeable.width - endInsetPx, y)
+    }
+}
+
+@Composable
+private fun TimelineFastScroller(
+    gridState: LazyGridState,
+    flatItems: List<MediaItemEntity?>,
+    groupingMode: TimelineGroupingMode,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    var isDragging by remember { mutableStateOf(false) }
+
+    val density = LocalDensity.current
+    val thumbHeightPx = with(density) { 44.dp.toPx() }
+    val thumbWidthPx = with(density) { 5.dp.toPx() }
+    val thumbInsetPx = with(density) { 3.dp.toPx() }
+    val bubbleEndInsetPx = with(density) { 18.dp.roundToPx() }
+    val thumbHeightInt = thumbHeightPx.roundToInt()
+
+    val colors = MaterialTheme.colorScheme
+    val idleColor = colors.onSurfaceVariant
+    val activeColor = colors.primary
+    val bubbleColor = colors.primary
+    val bubbleTextColor = colors.onPrimary
+    val bubbleTextStyle = MaterialTheme.typography.labelLarge
+
+    // Label tanggal hanya berubah string-nya saat melewati batas grup -> recomposition jarang.
+    val label by remember(flatItems, groupingMode) {
+        derivedStateOf {
+            val last = flatItems.size - 1
+            if (last < 0) {
+                ""
+            } else {
+                var i = gridState.firstVisibleItemIndex.coerceIn(0, last)
+                var item = flatItems[i]
+                while (item == null && i < last) {
+                    i++
+                    item = flatItems[i]
+                }
+                item?.let { Formatters.formatFastScrollLabel(it.dateTakenMs, groupingMode) } ?: ""
+            }
+        }
+    }
+
+    val active = isDragging || gridState.isScrollInProgress
+    // Nilai alpha dibaca hanya di lambda draw/graphicsLayer (bukan di Composition).
+    val fade = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 160,
+            delayMillis = if (active) 0 else 650,
+            easing = FastOutSlowInEasing
+        ),
+        label = "scroller_fade"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(20.dp)
+            .pointerInput(flatItems.size) {
+                val lastIndex = (flatItems.size - 1).coerceAtLeast(0)
+                var lastTarget = -1
+                fun scrub(y: Float) {
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val target = ((y / h).coerceIn(0f, 1f) * lastIndex).roundToInt()
+                    // Lewati target yang sama: tidak meluncurkan coroutine baru per event sentuh.
+                    if (target != lastTarget) {
+                        lastTarget = target
+                        scope.launch { gridState.scrollToItem(target) }
+                    }
+                }
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        scrub(offset.y)
+                    },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        scrub(change.position.y)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false }
+                )
+            }
+            // Thumb digambar langsung di fase Draw (tanpa node Canvas/Box tambahan).
+            .drawBehind {
+                val a = fade.value
+                if (a > 0.01f) {
+                    val range = (size.height - thumbHeightPx).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = if (isDragging) activeColor else idleColor,
+                        topLeft = Offset(
+                            x = size.width - thumbWidthPx - thumbInsetPx,
+                            y = scrollFractionOf(gridState) * range
+                        ),
+                        size = Size(thumbWidthPx, thumbHeightPx),
+                        cornerRadius = CornerRadius(thumbWidthPx / 2f, thumbWidthPx / 2f),
+                        alpha = a * (if (isDragging) 1f else 0.7f)
+                    )
+                }
+            }
+            .testTag("timeline_fast_scroller")
+    ) {
+        if (label.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .placeAlongTrack(
+                        thumbHeightPx = thumbHeightInt,
+                        endInsetPx = bubbleEndInsetPx,
+                        fractionProvider = { scrollFractionOf(gridState) }
+                    )
+                    .graphicsLayer { alpha = fade.value }
+                    .background(bubbleColor, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = bubbleTextStyle,
+                    color = bubbleTextColor,
+                    maxLines = 1
+                )
             }
         }
     }

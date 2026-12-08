@@ -4,7 +4,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -39,20 +39,17 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,17 +64,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
-import com.example.R
 import com.example.data.media.GalleryImageLoader
 import com.example.data.model.AlbumEntity
 import com.example.data.model.CloudSyncState
@@ -85,6 +79,11 @@ import com.example.data.model.MediaFormat
 import com.example.data.model.MediaItemEntity
 import com.example.ui.theme.LocalEditorialCornerDp
 import com.example.ui.util.Formatters
+
+// Brush tanpa dependensi ukuran: dibuat sekali, dipakai semua tile (tanpa alokasi per recomposition).
+private val TileScrimBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -105,17 +104,18 @@ fun MediaThumbnailTile(
     val context = parentContext ?: LocalContext.current
     val imageLoader = parentImageLoader ?: remember(context) { GalleryImageLoader.get(context) }
     val cornerDp = parentCornerDp ?: LocalEditorialCornerDp.current
-    val tileShape = remember(cornerDp) { RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp)) }
+    val tileShape = remember(cornerDp) { RoundedCornerShape((cornerDp * 0.38f).coerceAtLeast(2.dp)) }
     val selectedNow = isSelectedProvider?.invoke() ?: isSelected
-    val scale = if (isSelectionMode) {
-        val animated by animateFloatAsState(
+    // Nilai animasi hanya dibaca di lambda graphicsLayer (fase Draw) sehingga animasi pilih tidak
+    // memicu recomposition per frame. Di luar mode pilih tidak ada animasi & tidak ada layer ekstra.
+    val scaleState: State<Float>? = if (isSelectionMode) {
+        animateFloatAsState(
             targetValue = if (selectedNow) 0.90f else 1f,
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
             label = "tile_scale"
         )
-        animated
     } else {
-        1f
+        null
     }
     val selectedBorderColor = MaterialTheme.colorScheme.primary
 
@@ -151,10 +151,15 @@ fun MediaThumbnailTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
+                .then(
+                    if (scaleState != null) {
+                        Modifier.graphicsLayer {
+                            val s = scaleState.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                    } else Modifier
+                )
                 .then(
                     if (selectedNow) {
                         Modifier.border(2.5.dp, selectedBorderColor, tileShape)
@@ -168,11 +173,7 @@ fun MediaThumbnailTile(
                     .fillMaxWidth()
                     .height(34.dp)
                     .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
-                        )
-                    )
+                    .background(TileScrimBrush)
             )
         }
 
@@ -360,7 +361,7 @@ private fun ImportOptionCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
@@ -402,93 +403,48 @@ private fun ImportOptionCard(
     }
 }
 
+/**
+ * Keadaan galeri kosong yang minimalis. Tanpa gambar kamera dan tanpa tombol impor:
+ * satu-satunya pintu masuk impor foto & video adalah ikon "+" di bilah atas.
+ * Hanya Box + Icon + Text (tanpa painterResource/gambar bitmap) sehingga ringan.
+ */
 @Composable
-fun EmptyGalleryStateCard(
-    onPickPhotos: () -> Unit,
-    onPickMultiFormat: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onOpenCloudSync: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val cornerDp = LocalEditorialCornerDp.current
-    Card(
-        shape = RoundedCornerShape(cornerDp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+fun EmptyGalleryState(modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .padding(horizontal = 44.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .size(76.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_empty_gallery_1796290631187),
-                contentDescription = "Ilustrasi galeri kosong",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-                    .clip(RoundedCornerShape(20.dp))
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(32.dp)
             )
-            Spacer(modifier = Modifier.height(20.dp))
-            Text(
-                text = "Galeri Anda Siap Diisi",
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Tambahkan foto, video 4K, GIF animasi, SVG, HEIC, Motion Photo, atau file RAW/DNG bergaya Samsung One UI.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            Button(
-                onClick = onPickPhotos,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("empty_pick_photos_btn")
-            ) {
-                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Pilih Foto & Video")
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onPickMultiFormat,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                ) {
-                    Text("RAW / SVG / MKV", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = onTakePhoto,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                ) {
-                    Text("Kamera", maxLines = 1)
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            TextButton(onClick = onOpenCloudSync) {
-                Text("Atau Pulihkan dari Cadangan Cloud (.ogcloud)")
-            }
         }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "Galeri masih kosong",
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Ketuk ikon + di pojok kanan atas untuk menambahkan foto dan video.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

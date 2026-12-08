@@ -517,9 +517,6 @@ private fun OneGalleryApp(
                                             },
                                             onClearSelection = viewModel::clearSelection,
                                             onOpenImportSheet = { showImportSheet = true },
-                                            onPickPhotoPickerDirect = { launchPhotoPicker(null) },
-                                            onPickDocumentsDirect = { launchDocumentPicker(null) },
-                                            onTakePhotoDirect = { launchCamera(null) },
                                             onOpenCloudSync = { navController.navigate(GalleryRoute.CloudSync) },
                                             onOpenSmartSearch = { navController.navigate(GalleryRoute.SmartSearch) },
                                             onOpenCollageGif = { ids ->

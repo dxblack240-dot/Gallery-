@@ -124,29 +124,29 @@ fun FloatingCapsuleBottomBar(
 ) {
     AnimatedVisibility(
         visible = visibleProvider(),
-        enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
-        exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
-            slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+            slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it },
+        exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+            slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it },
         modifier = modifier
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
+            // Datar tanpa bayangan: shadowElevation/tonalElevation memaksa lapisan render tambahan
+            // yang berat di GPU perangkat low-end. Pemisahan visual cukup lewat border tipis.
             Surface(
-                shape = RoundedCornerShape(32.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = 440.dp)
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(62.dp)
             ) {
                 // Tanpa BoxWithConstraints (subcomposition): lebar diukur sekali via onSizeChanged,
                 // pil indikator digeser murni di fase Draw lewat graphicsLayer.
@@ -174,7 +174,7 @@ fun FloatingCapsuleBottomBar(
                             }
                             .background(
                                 MaterialTheme.colorScheme.primaryContainer,
-                                RoundedCornerShape(26.dp)
+                                RoundedCornerShape(24.dp)
                             )
                     )
 
@@ -195,7 +195,7 @@ fun FloatingCapsuleBottomBar(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(26.dp))
+                                    .clip(RoundedCornerShape(24.dp))
                                     .clickable { onSelectIndex(idx) }
                                     .testTag(navItem.testTag)
                             ) {
@@ -203,9 +203,9 @@ fun FloatingCapsuleBottomBar(
                                     imageVector = navItem.icon,
                                     contentDescription = navItem.label,
                                     tint = tint,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = navItem.label,
                                     style = MaterialTheme.typography.labelSmall,
@@ -230,18 +230,22 @@ fun EditorialCollapsingTopBar(
     onSearchClick: () -> Unit,
     overflowMenuContent: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
-    extraAction: @Composable (() -> Unit)? = null
+    extraAction: @Composable (() -> Unit)? = null,
+    // Bila diisi, status collapse dibaca DI DALAM top bar (bukan di layar induk) sehingga
+    // perubahan saat scroll hanya me-recompose top bar, tidak seluruh layar.
+    isCollapsedProvider: (() -> Boolean)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val collapsed = isCollapsedProvider?.invoke() ?: isCollapsed
 
     // GPU-only scale + alpha avoid grid relayout jitter while scrolling
     val titleScale by animateFloatAsState(
-        targetValue = if (isCollapsed) 0.70f else 1f,
+        targetValue = if (collapsed) 0.70f else 1f,
         animationSpec = SmoothTransitionSpec,
         label = "topbar_title_scale"
     )
     val subtitleAlpha by animateFloatAsState(
-        targetValue = if (!isCollapsed && subtitle.isNotBlank()) 1f else 0f,
+        targetValue = if (!collapsed && subtitle.isNotBlank()) 1f else 0f,
         animationSpec = SmoothTransitionSpec,
         label = "topbar_subtitle_alpha"
     )
@@ -249,7 +253,7 @@ fun EditorialCollapsingTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 10.dp)
+            .padding(start = 24.dp, end = 14.dp, top = 8.dp, bottom = 6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -271,7 +275,7 @@ fun EditorialCollapsingTopBar(
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -287,7 +291,7 @@ fun EditorialCollapsingTopBar(
             IconButton(
                 onClick = onSearchClick,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .testTag("topbar_search_btn")
             ) {
                 Icon(
@@ -301,7 +305,7 @@ fun EditorialCollapsingTopBar(
                 IconButton(
                     onClick = { menuExpanded = true },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("topbar_more_btn")
                 ) {
                     Icon(
