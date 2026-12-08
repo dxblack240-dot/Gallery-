@@ -71,7 +71,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
@@ -89,19 +91,25 @@ import com.example.ui.util.Formatters
 fun MediaThumbnailTile(
     item: MediaItemEntity,
     isSelectionMode: Boolean,
-    isSelected: Boolean,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    displayUriOverride: String? = null
+    displayUriOverride: String? = null,
+    isSelectedProvider: (() -> Boolean)? = null,
+    thumbnailSizePx: Int = 280,
+    parentContext: android.content.Context? = null,
+    parentImageLoader: ImageLoader? = null,
+    parentCornerDp: Dp? = null
 ) {
-    val context = LocalContext.current
-    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
-    val cornerDp = LocalEditorialCornerDp.current
+    val context = parentContext ?: LocalContext.current
+    val imageLoader = parentImageLoader ?: remember(context) { GalleryImageLoader.get(context) }
+    val cornerDp = parentCornerDp ?: LocalEditorialCornerDp.current
     val tileShape = remember(cornerDp) { RoundedCornerShape((cornerDp * 0.45f).coerceAtLeast(2.dp)) }
+    val selectedNow = isSelectedProvider?.invoke() ?: isSelected
     val scale = if (isSelectionMode) {
         val animated by animateFloatAsState(
-            targetValue = if (isSelected) 0.90f else 1f,
+            targetValue = if (selectedNow) 0.90f else 1f,
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
             label = "tile_scale"
         )
@@ -124,10 +132,10 @@ fun MediaThumbnailTile(
             )
             .testTag("media_tile_${item.id}")
     ) {
-        val request = remember(effectiveUri, item.isVideo) {
+        val request = remember(effectiveUri, item.isVideo, thumbnailSizePx) {
             ImageRequest.Builder(context)
                 .data(effectiveUri)
-                .size(320)
+                .size(thumbnailSizePx)
                 .allowRgb565(true)
                 .apply {
                     if (item.isVideo) videoFrameMillis(800)
@@ -148,7 +156,7 @@ fun MediaThumbnailTile(
                     scaleY = scale
                 }
                 .then(
-                    if (isSelected) {
+                    if (selectedNow) {
                         Modifier.border(2.5.dp, selectedBorderColor, tileShape)
                     } else Modifier
                 )
@@ -209,14 +217,14 @@ fun MediaThumbnailTile(
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
+                        if (selectedNow) MaterialTheme.colorScheme.primary
                         else Color.Black.copy(alpha = 0.45f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (isSelected) "Dipilih" else "Belum dipilih",
+                    imageVector = if (selectedNow) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (selectedNow) "Dipilih" else "Belum dipilih",
                     tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )

@@ -94,7 +94,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
@@ -149,6 +151,9 @@ fun AlbumsTabScreen(
         else albums.filter { it.groupName == activeGroupFilter }
     }
 
+    val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val cornerDp = LocalEditorialCornerDp.current
     val gridState = rememberLazyGridState()
     val isHeaderCollapsed by remember {
         derivedStateOf {
@@ -231,7 +236,7 @@ fun AlbumsTabScreen(
                     shape = RoundedCornerShape(20.dp)
                 )
             }
-            items(availableGroups, key = { "grp_$it" }) { grp ->
+            items(items = availableGroups, key = { "grp_$it" }, contentType = { "group_chip" }) { grp ->
                 FilterChip(
                     selected = activeGroupFilter == grp,
                     onClick = {
@@ -261,6 +266,9 @@ fun AlbumsTabScreen(
                 ) { album ->
                     AlbumEditorialCard(
                         album = album,
+                        parentContext = context,
+                        parentImageLoader = imageLoader,
+                        parentCornerDp = cornerDp,
                         canMerge = userAlbums.size >= 2,
                         onClick = { onAlbumClick(album) },
                         onPinToggle = { onSetAlbumPinned(album.id, !album.isPinned) },
@@ -386,6 +394,9 @@ fun AlbumsTabScreen(
 @Composable
 private fun AlbumEditorialCard(
     album: AlbumSummary,
+    parentContext: android.content.Context,
+    parentImageLoader: ImageLoader,
+    parentCornerDp: Dp,
     canMerge: Boolean,
     onClick: () -> Unit,
     onPinToggle: () -> Unit,
@@ -396,10 +407,10 @@ private fun AlbumEditorialCard(
     onMerge: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val context = LocalContext.current
-    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
+    val context = parentContext
+    val imageLoader = parentImageLoader
     var menuExpanded by remember { mutableStateOf(false) }
-    val cornerDp = LocalEditorialCornerDp.current
+    val cornerDp = parentCornerDp
 
     Column(
         modifier = Modifier

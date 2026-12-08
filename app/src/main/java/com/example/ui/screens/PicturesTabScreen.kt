@@ -81,12 +81,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.data.media.GalleryImageLoader
 import com.example.data.model.GalleryFilterChip
 import com.example.data.model.GallerySortOrder
 import com.example.data.model.MediaItemEntity
@@ -140,6 +142,8 @@ fun PicturesTabScreen(
 ) {
     var showInlineSearch by remember { mutableStateOf(false) }
     val isSelectionMode = selectedIds.isNotEmpty()
+    val context = LocalContext.current
+    val imageLoader = remember(context) { GalleryImageLoader.get(context) }
     val cornerDp = LocalEditorialCornerDp.current
 
     val gridState = rememberLazyGridState()
@@ -371,7 +375,7 @@ fun PicturesTabScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(bottom = 10.dp)
             ) {
-                items(GalleryFilterChip.entries) { chip ->
+                items(items = GalleryFilterChip.entries, key = { it.name }, contentType = { "filter_chip" }) { chip ->
                     val selected = chip == selectedFilter
                     FilterChip(
                         selected = selected,
@@ -530,7 +534,11 @@ fun PicturesTabScreen(
                                 MediaThumbnailTile(
                                     item = mediaItem,
                                     isSelectionMode = isSelectionMode,
-                                    isSelected = mediaItem.id in selectedIds,
+                                    isSelectedProvider = { mediaItem.id in selectedIds },
+                                    thumbnailSizePx = if (gridColumns >= 4) 220 else 300,
+                                    parentContext = context,
+                                    parentImageLoader = imageLoader,
+                                    parentCornerDp = cornerDp,
                                     onClick = {
                                         if (isSelectionMode) onToggleSelection(mediaItem.id)
                                         else onMediaClick(mediaItem)

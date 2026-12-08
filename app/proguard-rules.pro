@@ -7,26 +7,9 @@
 -keepclassmembers class com.example.ui.navigation.** { *** Companion; }
 -keepclasseswithmembers class com.example.ui.navigation.** { kotlinx.serialization.KSerializer serializer(...); }
 
-# Keep Room entities & database
+# Keep Room database & entities (library consumer rules handle Coil, Media3, ML Kit, Biometric)
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
-
-# Keep Coroutines
--keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
--keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
--dontwarn kotlinx.coroutines.flow.**
-
-# Keep ML Kit & Play Services
--keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
-
-# Keep Media3 & Coil
--keep class androidx.media3.** { *; }
--dontwarn androidx.media3.**
--keep class coil.** { *; }
--dontwarn coil.**
-
-# Keep Biometric
--keep class androidx.biometric.** { *; }

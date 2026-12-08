@@ -1,5 +1,6 @@
 package com.example.data.media
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import coil.ImageLoader
@@ -29,6 +30,11 @@ object GalleryImageLoader {
     }
 
     private fun buildLoader(context: Context): ImageLoader {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val memPercent = if (isLowRam) 0.10 else 0.16
+        val diskBytes = if (isLowRam) 50L * 1024L * 1024L else 80L * 1024L * 1024L
+
         return ImageLoader.Builder(context)
             .components {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -42,14 +48,14 @@ object GalleryImageLoader {
             .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(memPercent)
                     .weakReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("coil_media_cache"))
-                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .maxSizeBytes(diskBytes)
                     .build()
             }
             .crossfade(150)

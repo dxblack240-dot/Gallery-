@@ -49,7 +49,6 @@ data class AlbumSummary(
     val isEssential: Boolean = false
 )
 
-@Immutable
 data class StoryCollection(
     val id: String,
     val title: String,
@@ -65,7 +64,6 @@ sealed interface CloudSyncUiState {
     data class Error(val message: String) : CloudSyncUiState
 }
 
-@Immutable
 data class TimelineSection(
     val header: String,
     val items: List<MediaItemEntity>
