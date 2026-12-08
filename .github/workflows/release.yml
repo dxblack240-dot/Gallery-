@@ -1,0 +1,82 @@
+name: Rilis APK ke GitHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Nama versi rilis (contoh: v1.0.1)'
+        required: true
+        default: 'v1.0.1'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Siapkan Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Siapkan Keystore Debug & Release
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PWD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PWD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PWD" ] && [ -n "$SECRET_KEY_PWD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "STORE_PASSWORD=$SECRET_STORE_PWD" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$SECRET_KEY_PWD" >> $GITHUB_ENV
+          else
+            echo "Secret keystore belum diatur, membuat keystore rilis sementara..."
+            keytool -genkeypair -keystore my-upload-key.jks \
+              -storepass galeri123 -keypass galeri123 \
+              -alias upload -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=OneGallery,O=Android,C=ID"
+            echo "STORE_PASSWORD=galeri123" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=galeri123" >> $GITHUB_ENV
+          fi
+
+      - name: Build APK Release (R8 Optimized)
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Terbitkan ke GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.version_name || github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ] || [ "$TAG" = "master" ]; then
+            TAG="v1.0.${{ github.run_number }}"
+          fi
+          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK_FILE" "Galeri-$TAG.apk"
+          gh release create "$TAG" "Galeri-$TAG.apk" \
+            --target "${{ github.sha }}" \
+            --title "Galeri $TAG" \
+            --notes "Rilis APK Galeri (R8 Optimized)"
+            
